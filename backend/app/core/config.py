@@ -1,0 +1,58 @@
+"""Application settings loaded from environment variables (spec §04 Configuration)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_REPO_ROOT / ".env", extra="ignore")
+
+    database_url: str = f"sqlite:///{(_REPO_ROOT / 'data' / 'processed' / 'racecontrol.db').as_posix()}"
+    qdrant_url: str = "http://localhost:6333"
+    llm_provider: str = "fake"
+    llm_model: str = ""
+    llm_api_key: str = ""
+    embedding_model: str = "BAAI/bge-m3"
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    data_dir: Path = _REPO_ROOT / "data"
+    allowed_origins: str = "http://localhost:3000"
+
+    request_min_interval: float = 1.0
+    request_timeout: float = 30.0
+    request_max_retries: int = 3
+    http_user_agent: str = "RaceControlAI-research/0.1 (non-commercial; local research pipeline)"
+
+    max_page_size: int = 100
+
+    @field_validator("data_dir")
+    @classmethod
+    def _resolve_data_dir(cls, v: Path) -> Path:
+        # A relative DATA_DIR (e.g. "./data" in .env) means relative to the repo root,
+        # not to whichever directory a command happens to be run from.
+        return v if v.is_absolute() else (_REPO_ROOT / v).resolve()
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
+    @property
+    def manifest_dir(self) -> Path:
+        return self.data_dir / "manifests"
+
+    @property
+    def origins(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

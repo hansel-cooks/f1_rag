@@ -1,0 +1,53 @@
+[project]
+name = "racecontrol-backend"
+version = "0.1.0"
+description = "RaceControl AI Phase 1 backend: FIA decision ingestion and API"
+requires-python = ">=3.12"
+# Pinned after smoke testing on 2026-12-05 (Python 3.13 local, 3.12 container).
+dependencies = [
+  "fastapi==0.165.1",
+  "uvicorn[standard]==0.55.0",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "SQLAlchemy==2.1.10",
+  "alembic==1.20.1",
+  "httpx==0.29.0",
+  "beautifulsoup4==4.15.0",
+  "pdfplumber==0.11.11",
+  "psycopg[binary]==3.3.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "fpdf2==2.9.0"]
+
+[project.scripts]
+racecontrol-ingest = "app.ingestion.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: requires live access to fia.com (skipped by default)"]
+addopts = "-m 'not network'"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+
+[tool.ruff.lint.per-file-ignores]
+# Test fixtures embed HTML/text verbatim; classifier rules are long regexes.
+"tests/*" = ["E501"]
+"app/ingestion/classify.py" = ["E501"]

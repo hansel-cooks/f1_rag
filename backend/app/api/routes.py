@@ -1,0 +1,228 @@
+"""Read-only endpoints for Sprint 1: health, incidents and coverage."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections import defaultdict
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.config import get_settings
+from app.db.models import (
+    Decision,
+    Document,
+    Driver,
+    Event,
+    EvidenceSpan,
+    Incident,
+    IngestRun,
+    Participant,
+)
+from app.db.session import get_db
+from app.ingestion.manifest import read_manifest
+from app.schemas.api import (
+    ArticleRefOut,
+    ComponentHealth,
+    Coverage,
+    DecisionOut,
+    EvidenceOut,
+    FailureOut,
+    Health,
+    IncidentDetail,
+    IncidentPage,
+    IncidentSummary,
+    ParticipantOut,
+    PenaltyOut,
+    SourceRef,
+)
+
+router = APIRouter(prefix="/api/v1")
+DB = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/health", response_model=Health)
+def health(db: DB) -> Health:
+    try:
+        db.execute(text("SELECT 1"))
+        database = ComponentHealth(status="ok")
+    except Exception as e:  # noqa: BLE001
+        database = ComponentHealth(status="unavailable", detail=type(e).__name__)
+    s = get_settings()
+    return Health(
+        status="ok" if database.status == "ok" else "degraded",
+        database=database,
+        # Vector index arrives in Sprint 2; report it honestly rather than as healthy.
+        index=ComponentHealth(status="not_built", detail="retrieval index is a Sprint 2 item"),
+        provider=ComponentHealth(status="configured", detail=s.llm_provider),
+    )
+
+
+def _encode_cursor(last_id: int) -> str:
+    return base64.urlsafe_b64encode(str(last_id).encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> int:
+    try:
+        return int(base64.urlsafe_b64decode(cursor.encode()).decode())
+    except (binascii.Error, ValueError, UnicodeDecodeError) as e:
+        raise HTTPException(400, "invalid cursor") from e
+
+
+def _source(doc: Document) -> SourceRef:
+    return SourceRef(document_id=doc.id, url=doc.source_url, title=doc.title,
+                     document_no=doc.document_no, published_at=doc.published_at,
+                     sha256=doc.sha256, is_synthetic=doc.is_synthetic)
+
+
+def _summary(inc: Incident) -> dict[str, object]:
+    active = [d for d in inc.decisions if d.status == "active"] or inc.decisions
+    return dict(
+        id=inc.id, season=inc.event.season, event_id=inc.event_id, event_name=inc.event.name,
+        session=inc.session, category=inc.category, fact_summary=inc.fact_summary,
+        corner=inc.corner, lap=inc.lap,
+        drivers=[p.driver.full_name if p.driver else f"Car {p.car_number}"
+                 for p in inc.participants if p.role == "subject"],
+        outcome=active[0].outcome if active else None, review_status=inc.review_status,
+        is_synthetic=inc.is_synthetic, source=_source(inc.source_document),
+    )
+
+
+@router.get("/incidents", response_model=IncidentPage)
+def list_incidents(
+    db: DB,
+    season: int | None = None,
+    event: Annotated[str | None, Query(max_length=120)] = None,
+    driver: Annotated[str | None, Query(max_length=120)] = None,
+    category: Annotated[str | None, Query(max_length=40)] = None,
+    outcome: Annotated[str | None, Query(max_length=40)] = None,
+    session: Annotated[str | None, Query(max_length=60)] = None,
+    include_synthetic: bool = False,
+    include_inactive: bool = False,
+    cursor: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1)] = 25,
+) -> IncidentPage:
+    limit = min(limit, get_settings().max_page_size)
+    q = select(Incident).join(Event).join(Document, Incident.source_document_id == Document.id)
+    if not include_synthetic:
+        q = q.where(Incident.is_synthetic.is_(False))
+    if not include_inactive:
+        q = q.where(Incident.review_status != "rejected", Document.status == "parsed")
+    if season is not None:
+        q = q.where(Event.season == season)
+    if event:
+        q = q.where((Event.id == event) | (func.lower(Event.name) == event.lower()))
+    if category:
+        q = q.where(Incident.category == category)
+    if session:
+        q = q.where(func.lower(Incident.session) == session.lower())
+    if driver:
+        sub = (select(Participant.incident_id).join(Driver, isouter=True)
+               .where((Participant.driver_id == driver)
+                      | (func.lower(Driver.full_name).contains(driver.lower()))))
+        q = q.where(Incident.id.in_(sub))
+    if outcome:
+        q = q.where(Incident.id.in_(select(Decision.incident_id).where(
+            Decision.outcome == outcome, Decision.status == "active")))
+
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    if cursor:
+        q = q.where(Incident.id > _decode_cursor(cursor))
+    rows = db.scalars(q.order_by(Incident.id).limit(limit + 1).options(
+        selectinload(Incident.decisions), selectinload(Incident.participants)
+        .selectinload(Participant.driver), selectinload(Incident.source_document),
+        selectinload(Incident.event))).all()
+    items = [IncidentSummary(**_summary(i)) for i in rows[:limit]]
+    nxt = _encode_cursor(rows[limit - 1].id) if len(rows) > limit else None
+    return IncidentPage(items=items, next_cursor=nxt, total=total)
+
+
+@router.get("/incidents/{incident_id}", response_model=IncidentDetail)
+def get_incident(incident_id: int, db: DB) -> IncidentDetail:
+    inc = db.get(Incident, incident_id)
+    if inc is None:
+        raise HTTPException(404, f"incident {incident_id} not found")
+    doc = inc.source_document
+    dec_ids = [d.id for d in inc.decisions]
+    spans = db.scalars(select(EvidenceSpan).where(
+        EvidenceSpan.document_id == doc.id,
+        ((EvidenceSpan.record_type == "incident") & (EvidenceSpan.record_id == inc.id))
+        | ((EvidenceSpan.record_type == "decision") & (EvidenceSpan.record_id.in_(dec_ids)))
+        | (EvidenceSpan.record_type == "document")).order_by(EvidenceSpan.page,
+                                                               EvidenceSpan.start_offset)).all()
+    return IncidentDetail(
+        **_summary(inc),
+        event_start=inc.event.start_date, event_end=inc.event.end_date,
+        occurred_time_local=inc.occurred_time_local, review_note=inc.review_note,
+        participants=[ParticipantOut(
+            car_number=p.car_number, driver_id=p.driver_id,
+            driver_name=p.driver.full_name if p.driver else None,
+            driver_source=p.driver_source, team_id=p.team_id,
+            team_name=p.team.name if p.team else None, role=p.role)
+            for p in inc.participants],
+        decisions=[DecisionOut(
+            id=d.id, outcome=d.outcome, infringement_status=d.infringement_status,
+            infringement_text=d.infringement_text, decision_text=d.decision_text,
+            penalties=[PenaltyOut(penalty_type=p.penalty_type, value=p.value, unit=p.unit,
+                                  recipient=p.recipient,
+                                  raw_text=p.raw_text) for p in d.penalties],
+            reasoning=d.reasoning, decision_at=d.decision_at, status=d.status,
+            article_refs=[ArticleRefOut(reference_type=a.reference_type,
+                                        article_path=a.article_path,
+                                        reference_text=a.reference_text,
+                                        resolution_status=a.resolution_status)
+                          for a in d.article_links])
+            for d in inc.decisions],
+        evidence=[EvidenceOut(
+            id=s.id, record_type=s.record_type, field=s.field, page=s.page, section=s.section,
+            start_offset=s.start_offset, end_offset=s.end_offset, excerpt=s.excerpt,
+            url=f"{doc.source_url}#page={s.page}") for s in spans],
+    )
+
+
+@router.get("/coverage", response_model=Coverage)
+def coverage(db: DB) -> Coverage:
+    real = Document.is_synthetic.is_(False)
+    by_status = dict(db.execute(select(Document.status, func.count()).where(real)
+                                .group_by(Document.status)).all())
+    by_season_type: dict[str, dict[str, int]] = defaultdict(dict)
+    for season, dtype, n in db.execute(select(Document.season, Document.type, func.count())
+                                       .where(real).group_by(Document.season, Document.type)):
+        by_season_type[str(season)][dtype] = n
+
+    manifest: dict[str, dict[str, int]] = {}
+    for path in sorted(get_settings().manifest_dir.glob("*.jsonl")):
+        counts: dict[str, int] = defaultdict(int)
+        for e in read_manifest(path):
+            counts[f"type:{e.doc_type}"] += 1
+            counts[f"status:{e.status}"] += 1
+        manifest[path.stem] = dict(sorted(counts.items()))
+
+    failures = db.scalars(select(Document).where(
+        real, Document.status.in_(["fetch_failed", "quarantined", "access_denied"]))
+        .order_by(Document.id)).all()
+    last_ok = db.scalar(select(func.max(IngestRun.finished_at))
+                        .where(IngestRun.status == "completed"))
+    warnings = []
+    if any(r.status == "stopped" for r in db.scalars(select(IngestRun))):
+        warnings.append("at least one ingest run stopped early (access denied); coverage is "
+                        "partial")
+    if not manifest:
+        warnings.append("no manifests found; run discovery")
+    return Coverage(
+        documents_by_status=by_status,
+        documents_by_season_type=dict(by_season_type),
+        manifest=manifest,
+        real_incidents=db.scalar(select(func.count()).select_from(Incident)
+                                 .where(Incident.is_synthetic.is_(False))) or 0,
+        synthetic_incidents_excluded=db.scalar(select(func.count()).select_from(Incident)
+                                               .where(Incident.is_synthetic.is_(True))) or 0,
+        failures=[FailureOut(source_url=d.source_url, title=d.title, status=d.status,
+                             error=d.error) for d in failures],
+        last_successful_ingest=last_ok,
+        index_freshness="not_built",
+        warnings=warnings,
+    )
