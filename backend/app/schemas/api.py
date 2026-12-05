@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ErrorBody(BaseModel):
@@ -165,3 +166,84 @@ class LLMUsage(BaseModel):
     providers: list[ProviderStatusOut]
     usage: list[ProviderUsage]
     note: str
+
+
+# -- /ask ---------------------------------------------------------------------------------
+
+class AskFilters(BaseModel):
+    season: int | None = Field(None, ge=1950, le=2100)
+    event_id: str | None = Field(None, max_length=120)
+    driver_id: str | None = Field(None, max_length=120)
+    kinds: list[Literal["article", "decision"]] | None = None
+    include_synthetic: bool = False
+
+
+class AskRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=1000)
+    as_of: date | None = Field(None, description="Only use material published on or before this date.")
+    filters: AskFilters | None = None
+
+
+class CitationOut(BaseModel):
+    """A validated citation: it resolves to a retrieved chunk, its evidence spans and the
+    original PDF page. The API never returns a citation it did not validate."""
+
+    id: str
+    document_id: int
+    url: str  # original PDF with #page fragment
+    page: int | None
+    pages: list[int]
+    section: str | None
+    kind: str  # article | decision_fact | decision_outcome | decision_reason
+    source: str
+    excerpt: str
+    span_ids: list[int]
+    article_id: int | None = None
+    article_path: str | None = None
+    issue: str | None = None
+    issue_published_at: str | None = None
+    effective_date_status: str | None = None
+    same_text_issues: list[str] = []
+    incident_id: int | None = None
+    decision_id: int | None = None
+    event_name: str | None = None
+    is_synthetic: bool = False
+
+
+class ClaimOut(BaseModel):
+    text: str
+    citations: list[str]
+
+
+class AnswerOut(BaseModel):
+    claims: list[ClaimOut]
+    missing_information: str
+
+
+class AskCoverage(BaseModel):
+    index_version: str
+    evidence_considered: int
+    season: int | None
+    event: str | None
+    driver: str | None
+    article_references: list[str]
+    as_of: date | None
+    synthetic_included: bool
+
+
+class ModelInfo(BaseModel):
+    provider: str
+    model: str
+    attempts: int
+
+
+class AskResponse(BaseModel):
+    mode: Literal["answer", "evidence_only", "insufficient_evidence"]
+    answer: AnswerOut | None
+    citations: list[CitationOut]
+    coverage: AskCoverage
+    warnings: list[str]
+    notice: str
+    model: ModelInfo | None
+    latency_ms: int
+    trace_id: str | None

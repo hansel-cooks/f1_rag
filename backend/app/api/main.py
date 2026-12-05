@@ -16,6 +16,8 @@ from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log, request_id_var
 from app.llm.base import AllProvidersUnavailableError
+from app.retrieval.embeddings import EmbedderUnavailableError
+from app.retrieval.vectorstore import VectorStoreError
 
 logger = logging.getLogger("app.api")
 _CODES = {400: "invalid_input", 404: "not_found", 422: "schema_error", 429: "rate_limited",
@@ -73,6 +75,16 @@ def create_app() -> FastAPI:
         if exc.retry_after:
             resp.headers["retry-after"] = str(max(1, int(exc.retry_after)))
         return resp
+
+    @app.exception_handler(VectorStoreError)
+    @app.exception_handler(EmbedderUnavailableError)
+    async def index_unavailable(_: Request, exc: Exception) -> JSONResponse:
+        log(logger, logging.ERROR, "retrieval unavailable", error=str(exc)[:200])
+        return JSONResponse(status_code=503, content={
+            "code": "index_unavailable",
+            "message": "The search index is unavailable (vector store or embedding model). "
+                       "Try again later.",
+            "trace_id": request_id_var.get()})
 
     app.include_router(router)
     return app

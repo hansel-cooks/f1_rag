@@ -11,7 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
+from app.ask.deps import get_generator
+from app.ask.service import NOTICE, AskInput, AskService, Evidence, Generate
 from app.core.config import get_settings
+from app.core.logging import request_id_var
 from app.db.models import (
     Chunk,
     Decision,
@@ -28,12 +31,21 @@ from app.ingestion.manifest import read_manifest
 from app.llm.deps import get_llm
 from app.retrieval.chunking import CHUNKER_VERSION
 from app.retrieval.deps import get_vector_store
+from app.retrieval.embeddings import Embedder, get_embedder
 from app.retrieval.vectorstore import VectorStore, VectorStoreError
 from app.schemas.api import (
+    AnswerOut,
     ArticleRefOut,
+    AskCoverage,
+    AskFilters,
+    AskRequest,
+    AskResponse,
+    CitationOut,
+    ClaimOut,
     ComponentHealth,
     Coverage,
     DecisionOut,
+    ErrorBody,
     EvidenceOut,
     FailureOut,
     Health,
@@ -41,6 +53,7 @@ from app.schemas.api import (
     IncidentPage,
     IncidentSummary,
     LLMUsage,
+    ModelInfo,
     ParticipantOut,
     PenaltyOut,
     ProviderStatusOut,
@@ -275,3 +288,58 @@ def coverage(db: DB, store: Store) -> Coverage:
         index_freshness=f"{idx.status}: {idx.detail}",
         warnings=warnings,
     )
+
+
+# -- /ask ---------------------------------------------------------------------------------
+
+def _citation(e: Evidence) -> CitationOut:
+    h = e.hit
+    pages = h.pages
+    return CitationOut(
+        id=e.id, document_id=h.document_id, url=h.page_url, page=pages[0] if pages else None,
+        pages=pages, section=(h.article_path or (h.spans[0].section if h.spans else None)),
+        kind=h.kind, source=e.label, excerpt=h.text[:1200],
+        span_ids=[s.span_id for s in h.spans], article_id=h.article_id,
+        article_path=h.article_path, issue=h.issue, issue_published_at=h.issue_published_at,
+        effective_date_status=h.effective_date_status, same_text_issues=h.same_text_issues,
+        incident_id=h.incident_id, decision_id=h.decision_id, event_name=h.event_name,
+        is_synthetic=h.is_synthetic)
+
+
+@router.post("/ask", response_model=AskResponse, responses={
+    422: {"model": ErrorBody}, 503: {"model": ErrorBody}})
+def ask(body: AskRequest, db: DB, store: Store,
+        embedder: Annotated[Embedder, Depends(get_embedder)],
+        generate: Annotated[Generate, Depends(get_generator)]) -> AskResponse:
+    """Answer a question from retrieved regulation text and stewards' decisions.
+
+    Every citation is validated against retrieved evidence spans before it is returned. If
+    the model's answer fails validation twice, or the model is unavailable, the response
+    falls back to `evidence_only`. The question is sent to the configured LLM provider
+    (Gemini's free tier may use prompts to improve Google's products): do not enter
+    personal data.
+    """
+    f = body.filters or AskFilters()
+    inp = AskInput(question=body.question.strip(), as_of=body.as_of, season=f.season,
+                   event_id=f.event_id, driver_id=f.driver_id,
+                   kinds=[str(k) for k in f.kinds] if f.kinds else None,
+                   include_synthetic=f.include_synthetic)
+    res = AskService(db, embedder, store, generate).ask(inp, trace_id=request_id_var.get())
+    scope = res.scope
+    return AskResponse(
+        mode=res.mode,  # type: ignore[arg-type]
+        answer=AnswerOut(claims=[ClaimOut(**c) for c in res.claims],
+                         missing_information=res.missing_information)
+        if res.mode != "evidence_only" else None,
+        citations=[_citation(e) for e in res.cited],
+        coverage=AskCoverage(
+            index_version=res.index_version, evidence_considered=len(res.evidence),
+            season=scope.season if scope else None,
+            event=scope.event_name if scope else None,
+            driver=scope.driver_name if scope else None,
+            article_references=scope.article_paths if scope else [],
+            as_of=body.as_of, synthetic_included=f.include_synthetic),
+        warnings=res.warnings, notice=NOTICE,
+        model=ModelInfo(provider=res.provider, model=res.model, attempts=res.attempts)
+        if res.provider and res.model else None,
+        latency_ms=res.latency_ms, trace_id=request_id_var.get())

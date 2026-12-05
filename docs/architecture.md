@@ -25,7 +25,12 @@ Retrieval (`app/retrieval`): `chunking` (articles, decision fact/outcome/reason,
 -> `indexer` (sync `chunks`, embed changed text, Qdrant upsert) -> `search.DenseRetriever`
 (exact-article priority, filters, as-of cutoff, issue merge). CLI `app.retrieval.cli`.
 
-Not built yet: BM25 + reranking, /ask, /precedents, /assess, /stats, frontend.
+Answering (`app/ask`): `router.analyse` (season, event, driver, article refs, from DB names)
+-> `gather_evidence` (articles + decisions, relevance floor) -> LLM JSON claims ->
+`validate_answer` -> retry once -> `evidence_only` fallback -> `POST /api/v1/ask`, traced in
+`ask_traces`.
+
+Not built yet: BM25 + reranking, /precedents, /assess, /stats, frontend.
 
 ## Module map
 
@@ -84,3 +89,7 @@ Not built yet: BM25 + reranking, /ask, /precedents, /assess, /stats, frontend.
    chunk text, spans and URLs are read from PostgreSQL, so a citation never comes from a
    stale vector payload. Qdrant is spoken to over REST with httpx (no SDK), and an in-memory
    store with the same filter semantics backs the tests.
+10. **Citations are checked by code, not trusted from the model.** The model sees evidence
+   ids only; the server maps ids back to chunks, spans and PDF pages, rejects unknown ids,
+   uncited claims and numbers absent from the cited text, retries once, then returns the
+   evidence alone. Effective-date and review warnings are computed from metadata.

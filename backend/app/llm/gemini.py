@@ -64,10 +64,14 @@ class GeminiProvider:
     name = "gemini"
 
     def __init__(self, api_key: str, model: str, timeout: float = 60.0,
-                 transport: httpx.BaseTransport | None = None) -> None:
+                 transport: httpx.BaseTransport | None = None,
+                 thinking_level: str = "") -> None:
         if not api_key:
             raise NotConfiguredError("GEMINI_API_KEY is not set", self.name)
         self.model = model
+        # Gemini 3.x models think by default, and thought tokens count against
+        # maxOutputTokens. "" leaves the model default; e.g. "low" cuts latency and token use.
+        self.thinking_level = thinking_level
         self._client = httpx.Client(
             base_url=BASE_URL, timeout=timeout, transport=transport,
             headers={"x-goog-api-key": api_key, "content-type": "application/json"})
@@ -78,6 +82,8 @@ class GeminiProvider:
         if req.json_schema is not None:
             cfg["responseMimeType"] = "application/json"
             cfg["responseJsonSchema"] = req.json_schema
+        if self.thinking_level:
+            cfg["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
         return {
             "systemInstruction": {"parts": [{"text": req.system}]},
             "contents": [{"role": "user", "parts": [{"text": req.prompt}]}],

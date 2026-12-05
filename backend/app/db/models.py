@@ -313,3 +313,24 @@ class LLMCall(Base):
     retry_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
     prompt_sha256: Mapped[str | None] = mapped_column(String(64))
+
+
+class AskTrace(Base):
+    """One row per /ask request. Stores a hash of the question, never its text."""
+
+    __tablename__ = "ask_traces"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    question_sha256: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(30))  # answer | evidence_only | insufficient_evidence
+    retrieved_chunk_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    cited_chunk_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    index_version: Mapped[str] = mapped_column(String(120))
+    provider: Mapped[str | None] = mapped_column(String(30))
+    model: Mapped[str | None] = mapped_column(String(100))
+    llm_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    citation_errors: Mapped[list[str]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    latency_ms: Mapped[int] = mapped_column(Integer)
