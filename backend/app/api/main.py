@@ -1,0 +1,67 @@
+"""FastAPI application: request IDs, structured logs and the spec's error envelope."""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.routes import router
+from app.core.config import get_settings
+from app.core.logging import configure_logging, log, request_id_var
+
+logger = logging.getLogger("app.api")
+_CODES = {400: "invalid_input", 404: "not_found", 422: "schema_error", 429: "rate_limited",
+          503: "unavailable"}
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={
+        "code": _CODES.get(status, "error"), "message": message,
+        "trace_id": request_id_var.get()})
+
+
+def create_app() -> FastAPI:
+    configure_logging()
+    app = FastAPI(title="RaceControl AI", version="0.1.0",
+                  description="Independent F1 regulatory intelligence. Not an official FIA "
+                              "service; always verify against the original documents.")
+    app.add_middleware(CORSMiddleware, allow_origins=get_settings().origins,
+                       allow_methods=["GET", "POST"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
+        rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+        token = request_id_var.set(rid[:64])
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["x-request-id"] = rid[:64]
+        log(logger, logging.INFO, "request", method=request.method, path=request.url.path,
+            status=response.status_code, ms=round((time.perf_counter() - start) * 1000, 1),
+            request_id=rid[:64])
+        return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return _error(exc.status_code, str(exc.detail))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(x) for x in first.get("loc", []))
+        return _error(422, f"{loc}: {first.get('msg', 'invalid request')}")
+
+    app.include_router(router)
+    return app
+
+
+app = create_app()

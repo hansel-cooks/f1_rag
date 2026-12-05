@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+# Corpus and derived data stay out of Git (spec §03: do not bundle the corpus)
+data/raw/
+data/processed/
+data/cache/
+*.db
+*.sqlite
+*.egg-info/
+build/

@@ -1,0 +1,111 @@
+# CLAUDE.md: RaceControl AI working context
+
+## Session rules (from the project owner)
+- At the start of every session, read this file and PROGRESS.md before changing anything.
+- Update both after every significant milestone and before ending a session. Keep them
+  concise and consistent with the actual code.
+- Never mark a task complete unless its acceptance criteria were tested successfully.
+- The implementation contract is the "RaceControl AI Phase 1" specification (v1.0,
+  5 Dec 2026). Work sprint by sprint; start a sprint only after the previous gate passes.
+
+## Objective and scope
+Independent F1 regulatory intelligence app: ingest public FIA stewards' decisions and
+versioned regulations, answer questions with verifiable citations, retrieve comparable
+incidents, and produce clearly labelled independent assessments (FR-01..FR-06).
+Phase 1 starts with the 2025 season: collisions, forcing off track, leaving the track and
+gaining an advantage, unsafe rejoin, impeding, including no-action outcomes. Out of scope:
+live streaming, telemetry reconstruction, video analysis, strategy prediction. The product
+is not an official steward.
+
+## Stack
+Python 3.12+ (3.13 locally), FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL 16 via
+compose (the default in .env; tests use temporary SQLite), httpx, BeautifulSoup, pdfplumber, pytest, ruff, mypy.
+Planned: Qdrant, sentence-transformers (BGE-M3, BGE reranker), BM25, an LLM adapter with a
+fake provider, Next.js + TypeScript + Tailwind, and Playwright.
+
+## Repository layout
+```
+backend/app/{api,core,schemas,db,ingestion}   # retrieval/, steward/ come in later sprints
+backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient
+backend/tests/                                # offline; synthetic fixtures only
+data/manifests/   (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
+scripts/make_synthetic_fixtures.py
+docs/architecture.md  docs/source_registry.md
+```
+Do not create empty placeholder modules for later sprints.
+
+## Conventions
+- Modular monolith. Ingestion never runs inside request handling.
+- Typed interfaces: `SourceAdapter` protocol (adapters/base.py); parser returns dataclasses
+  with per-field `Span`s; Pydantic validates before persistence.
+- All timestamps are stored in UTC. Times printed in a decision (incident/decision time)
+  are local track time, kept as printed.
+- ruff (line length 110), mypy clean, pytest green before calling anything done.
+- JSON logs via `app.core.logging.log(logger, level, msg, **fields)`; keys that look like
+  secrets are redacted.
+- API errors use `{code, message, trace_id}`; every response has `x-request-id`.
+
+## Key decisions (rationale in docs/architecture.md)
+1. Deterministic parser for the labelled FIA decision layout; LLM extraction only later,
+   for fine-grained facts.
+2. Document identity = (source_url, sha256). Re-runs are no-ops unless the parser version
+   changes (`PARSER_VERSION` in parser.py: bump it whenever parsed output changes).
+   New bytes at the same URL supersede the old document; old decisions are kept as
+   `superseded`.
+3. Summons are allegations: classified separately, never turned into incidents.
+4. Other-party car numbers resolve to drivers only when unambiguous within the season,
+   marked `driver_source='car_number_same_season'`.
+5. Portable migrations (batch mode, no PG-only types) so SQLite and Postgres both work.
+   Relative DATA_DIR resolves against the repo root.
+6. A missing Fact line falls back to the FIA listing title, and the record goes to review.
+
+## Data sources and ingestion rules
+- FIA F1 documents: discover from HTML (championship → season option → event options →
+  `li.document-row`). Never guess URL patterns. A curated manifest is the fallback.
+- fia.com robots.txt sets `Crawl-delay: 10`, which overrides the 1 req/s default. The client
+  enforces an HTTPS host allowlist and stops on 401/403/429 or a bot challenge (matching
+  `<title>` or challenge scripts; normal pages contain "boost_captcha", which is not a
+  challenge).
+- Record provenance: URL, source page, title, doc no, published_at (+ raw "CET" string),
+  fetched_at, sha256, parser version, status.
+- Raw PDFs stay in data/raw (git-ignored); never commit or bundle the corpus.
+- Failures stay in the manifest and in documents (`fetch_failed`, `quarantined`).
+- Synthetic fixtures: season 2099, invented names, footer "SYNTHETIC FIXTURE - NOT AN FIA
+  DOCUMENT", `is_synthetic=true`; excluded from real results by default.
+
+## Frontend design rules (Sprint 2+)
+F1-inspired original palette: red #E10600, navy #15151E, white, neutral greys (verify
+against formula1.com first). Barlow Condensed headings + Source Sans 3 body; no
+Inter/Roboto. No purple/indigo gradients, glowing orbs, glassmorphism, emoji icons, fat
+coloured left borders, or uniform 3/4-card grids. Plain copy, no invented stats. Subtle
+motion that respects reduced motion. Compact timing-board tables, neutral outcome labels,
+accessible contrast, keyboard navigation, loading/empty/error states. Never show synthetic
+records as real, and never show a citation the backend did not validate. Do not copy F1/FIA
+logos or imply affiliation.
+
+## Commands (run from backend/ with the repo venv)
+```
+..\.venv\Scripts\alembic upgrade head
+..\.venv\Scripts\python -m app.ingestion.cli discover --season 2025
+..\.venv\Scripts\python -m app.ingestion.cli ingest --season 2025 [--limit N] [--categories a,b]
+..\.venv\Scripts\python -m app.ingestion.cli review list|show|approve|reject ...
+..\.venv\Scripts\python -m app.ingestion.cli report
+..\.venv\Scripts\python -m app.ingestion.cli verify          # re-check records against stored PDFs
+..\.venv\Scripts\uvicorn app.api.main:app --reload        # docs at /docs
+..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
+docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (tested 2026-12-05)
+```
+
+## Environment
+- Docker Desktop is installed; `docker` is not on Git Bash's PATH. Use PowerShell or prepend
+  `C:\Program Files\Docker\Docker\resources\bin` (builds need its credential helper).
+esourcesbin` (builds need its credential helper).
+- The user's Docker Desktop login is theirs; nothing here needs it, so leave it alone.
+
+## Avoid
+- Fabricating data, URLs, API responses, citations, metrics or official decisions.
+- Getting around robots rules, authentication or bot challenges; scraping Ask the Stewards answers.
+- Treating summons/allegations as confirmed infringements; guidelines as binding rules;
+  "video reviewed" as possession of video evidence.
+- Bias claims from raw penalty frequencies; letting an LLM produce counts or SQL.
+- Kubernetes, graph DBs, message brokers, autonomous agent loops in Phase 1.
