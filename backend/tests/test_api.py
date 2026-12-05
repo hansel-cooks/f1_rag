@@ -12,6 +12,8 @@ from app.core.config import Settings
 from app.db.session import get_db, make_engine
 from app.ingestion.adapters.local import LocalAdapter
 from app.ingestion.pipeline import ingest_entries
+from app.retrieval.deps import get_vector_store
+from app.retrieval.vectorstore import MemoryStore
 
 
 @pytest.fixture
@@ -32,7 +34,10 @@ def client(db_url, fixture_copy, tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "get_llm", lambda: llm)
     app = create_app()
     app.dependency_overrides[get_db] = _db
+    store = MemoryStore("test")
+    app.dependency_overrides[get_vector_store] = lambda: store
     with TestClient(app) as c:
+        c.maker, c.store = maker, store  # type: ignore[attr-defined]
         yield c
     engine.dispose()
 
@@ -44,6 +49,29 @@ def test_health(client):
     assert body["database"]["status"] == "ok"
     assert body["index"]["status"] == "not_built"
     assert r.headers["x-request-id"]
+
+
+def test_health_index_states(client):
+    from app.retrieval.embeddings import HashEmbedder
+    from app.retrieval.indexer import index_vectors, sync_chunks
+    from app.retrieval.vectorstore import VectorStoreError
+
+    with client.maker() as s:
+        chunks, _ = sync_chunks(s)
+    idx = client.get("/api/v1/health").json()["index"]
+    assert idx["status"] == "not_built" and idx["detail"].startswith("0 vectors")
+    index_vectors(chunks, HashEmbedder(), client.store)
+    idx = client.get("/api/v1/health").json()["index"]
+    assert idx["status"] == "ok" and idx["detail"].startswith(f"{len(chunks)} vectors")
+    client.store.delete([min(chunks)])
+    assert client.get("/api/v1/health").json()["index"]["status"] == "partial"
+
+    def down() -> int:
+        raise VectorStoreError("qdrant unreachable: ConnectError")
+
+    client.store.count = down
+    body = client.get("/api/v1/health").json()
+    assert body["index"]["status"] == "unavailable" and body["status"] == "ok"
 
 
 def test_synthetic_excluded_by_default(client):
@@ -111,7 +139,7 @@ def test_coverage_reports_failures_honestly(client):
     # separately so nobody mistakes them for real records.
     assert body["real_incidents"] == 0
     assert body["synthetic_incidents_excluded"] == 3
-    assert body["index_freshness"] == "not_built"
+    assert body["index_freshness"].startswith("not_built")
     assert "no manifests found; run discovery" in body["warnings"]
 
 

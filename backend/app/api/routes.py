@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.db.models import (
+    Chunk,
     Decision,
     Document,
     Driver,
@@ -25,6 +26,9 @@ from app.db.models import (
 from app.db.session import get_db
 from app.ingestion.manifest import read_manifest
 from app.llm.deps import get_llm
+from app.retrieval.chunking import CHUNKER_VERSION
+from app.retrieval.deps import get_vector_store
+from app.retrieval.vectorstore import VectorStore, VectorStoreError
 from app.schemas.api import (
     ArticleRefOut,
     ComponentHealth,
@@ -71,8 +75,27 @@ def llm_usage() -> LLMUsage:
     )
 
 
+def _index_health(db: Session, store: VectorStore) -> ComponentHealth:
+    """not_built | unavailable | partial | ok, with counts. Never claims more than it sees."""
+    chunks = db.scalar(select(func.count()).select_from(Chunk)
+                       .where(Chunk.index_version == CHUNKER_VERSION)) or 0
+    if not chunks:
+        return ComponentHealth(status="not_built", detail="no chunks; run the index build")
+    try:
+        vectors = store.count()
+    except VectorStoreError as e:
+        return ComponentHealth(status="unavailable", detail=str(e)[:200])
+    detail = f"{vectors} vectors / {chunks} chunks ({CHUNKER_VERSION}, {store.collection})"
+    if vectors == 0:
+        return ComponentHealth(status="not_built", detail=detail)
+    return ComponentHealth(status="ok" if vectors == chunks else "partial", detail=detail)
+
+
+Store = Annotated[VectorStore, Depends(get_vector_store)]
+
+
 @router.get("/health", response_model=Health)
-def health(db: DB) -> Health:
+def health(db: DB, store: Store) -> Health:
     try:
         db.execute(text("SELECT 1"))
         database = ComponentHealth(status="ok")
@@ -81,8 +104,7 @@ def health(db: DB) -> Health:
     return Health(
         status="ok" if database.status == "ok" else "degraded",
         database=database,
-        # Vector index arrives in Sprint 2; report it honestly rather than as healthy.
-        index=ComponentHealth(status="not_built", detail="retrieval index is a Sprint 2 item"),
+        index=_index_health(db, store),
         provider=_provider_health(),
     )
 
@@ -210,7 +232,8 @@ def get_incident(incident_id: int, db: DB) -> IncidentDetail:
 
 
 @router.get("/coverage", response_model=Coverage)
-def coverage(db: DB) -> Coverage:
+def coverage(db: DB, store: Store) -> Coverage:
+    idx = _index_health(db, store)
     real = Document.is_synthetic.is_(False)
     by_status = dict(db.execute(select(Document.status, func.count()).where(real)
                                 .group_by(Document.status)).all())
@@ -249,6 +272,6 @@ def coverage(db: DB) -> Coverage:
         failures=[FailureOut(source_url=d.source_url, title=d.title, status=d.status,
                              error=d.error) for d in failures],
         last_successful_ingest=last_ok,
-        index_freshness="not_built",
+        index_freshness=f"{idx.status}: {idx.detail}",
         warnings=warnings,
     )

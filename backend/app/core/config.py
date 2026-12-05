@@ -41,7 +41,12 @@ class Settings(BaseSettings):
     groq_rpd: int = 1_000
     groq_tpm: int = 8_000
     groq_tpd: int = 200_000
+    # Embeddings run locally. "fake" is a hashing embedder for tests only.
+    embedding_provider: str = "sentence-transformers"
     embedding_model: str = "BAAI/bge-m3"
+    embedding_device: str = "cpu"
+    embedding_batch_size: int = 16
+    qdrant_timeout: float = 10.0
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = _REPO_ROOT / "data"
     allowed_origins: str = "http://localhost:3000"

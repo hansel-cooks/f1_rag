@@ -20,6 +20,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
+    Chunk,
     Decision,
     Document,
     Driver,
@@ -141,6 +142,7 @@ def record_document(db: Session, entry: ManifestEntry, sha: str | None, local_pa
 
 def clear_derived(db: Session, doc: Document) -> None:
     """Remove records derived from a document before re-parsing it."""
+    db.execute(delete(Chunk).where(Chunk.document_id == doc.id))
     db.execute(delete(EvidenceSpan).where(EvidenceSpan.document_id == doc.id))
     for inc in db.scalars(select(Incident).where(Incident.source_document_id == doc.id)):
         db.delete(inc)

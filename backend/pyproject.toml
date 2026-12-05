@@ -20,6 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "fpdf2==2.9.0"]
+# Local embedding model (BGE-M3). Large: install torch from the CPU index first, e.g.
+#   pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+embeddings = ["sentence-transformers==6.3.0", "torch==2.15.0"]
 
 [project.scripts]
 racecontrol-ingest = "app.ingestion.cli:main"
