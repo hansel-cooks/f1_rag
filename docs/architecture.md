@@ -1,4 +1,4 @@
-# Architecture (as built through Sprint 1)
+# Architecture (as built through Sprint 1 and part of Sprint 2)
 
 ```
                  OFFLINE (ingestion CLI)                                 ONLINE (FastAPI)
@@ -16,8 +16,12 @@ local PDFs  ─► LocalAdapter.discover ─┘      │                       G
                      decisions · penalties · incident_article_links · evidence_spans
 ```
 
-Planned for later sprints and not built yet: regulation article ingestion and chunking,
-Qdrant/BM25 indexes, the LLM adapter, /ask, /precedents, /assess, /stats, the frontend.
+Sprint 2 so far adds the LLM layer (`app/llm`, ledger `llm_calls`) and regulations:
+fia.com regulation pages -> `regulations discover` -> `fia_regulations_<season>.jsonl` ->
+fetch -> `regparser` (layout-specific page text, articles with spans) -> `regulation_issues`,
+`articles`, `evidence_spans(record_type='article')` -> `resolve_article_links`.
+
+Not built yet: chunking, Qdrant/BM25 indexes, /ask, /precedents, /assess, /stats, frontend.
 
 ## Module map
 
@@ -34,7 +38,10 @@ Qdrant/BM25 indexes, the LLM adapter, /ask, /precedents, /assess, /stats, the fr
 | `backend/app/ingestion/validate.py` | Pydantic validation, cross-checks against the listing, quarantine |
 | `backend/app/ingestion/persist.py` | idempotent upserts, supersession, alias tables |
 | `backend/app/ingestion/pipeline.py` | per-document workflow, run stats, ingest_runs |
-| `backend/app/ingestion/cli.py` | `discover`, `ingest`, `ingest-local`, `review`, `report` |
+| `backend/app/ingestion/regparser.py` | regulation article parser (F1SR, Appendix L ch. IV English column) |
+| `backend/app/ingestion/regulations.py` | regulation discovery, persistence, issue selection, link resolution |
+| `backend/app/llm` | provider-independent LLM interface, Gemini/Groq/fake, caps and usage ledger |
+| `backend/app/ingestion/cli.py` | `discover`, `ingest`, `ingest-local`, `review`, `report`, `verify`, `regulations`, `llm` |
 | `backend/app/api` | FastAPI app, error envelope, read-only routes |
 
 ## Key decisions
@@ -57,3 +64,14 @@ Qdrant/BM25 indexes, the LLM adapter, /ask, /precedents, /assess, /stats, the fr
 6. **Synthetic fixtures are generated, labelled and excluded.** Season 2099, invented names,
    a "SYNTHETIC FIXTURE - NOT AN FIA DOCUMENT" footer, `is_synthetic=true`, and the API
    filters them out unless `include_synthetic=true`.
+7. **Regulation issues are selected, not assumed.** fia.com publishes dates of publication,
+   not of effect. Issues are stored `effective_date_status='unverified'` with no interval.
+   A citation is linked to the latest issue published on or before the decision date
+   (`candidate`), or to the earliest one published after it (`candidate_later`) when that is
+   all that exists, and the status says which. Only a verified half-open interval
+   [from, to) gives `resolved`. Other statuses: `not_found` (article absent in that issue),
+   `not_ingested` (family not ingested, e.g. the ISC body), `unparsed`.
+8. **Bilingual Appendix L is read column-wise.** The PDF sets French and English side by
+   side; pdfplumber crops the right half so article text is English only. Only Chapter IV
+   (code of driving conduct on circuits) is parsed; the end-of-document amendment section
+   repeats chapter headings and is never re-entered.

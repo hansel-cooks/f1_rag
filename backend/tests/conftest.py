@@ -52,3 +52,14 @@ def db(db_url: str) -> Iterator[Session]:
     with sessionmaker(bind=engine, expire_on_commit=False)() as s:
         yield s
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never read the developer's .env (it may hold real API keys)."""
+    from app.core.config import Settings
+
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for var in ("GEMINI_API_KEY", "GROQ_API_KEY", "LLM_API_KEY", "LLM_PROVIDER",
+                "LLM_FALLBACKS", "LLM_MODEL", "LLM_ALLOW_PAID", "DATABASE_URL"):
+        monkeypatch.delenv(var, raising=False)

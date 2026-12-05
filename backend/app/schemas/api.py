@@ -135,3 +135,33 @@ class Coverage(BaseModel):
     last_successful_ingest: datetime | None
     index_freshness: str
     warnings: list[str]
+
+
+class ProviderStatusOut(BaseModel):
+    name: str
+    model: str
+    enabled: bool
+    reason: str | None
+
+
+class ProviderUsage(BaseModel):
+    provider: str
+    model: str
+    window_start: datetime
+    requests_today: int
+    tokens_today: int
+    input_tokens_today: int
+    output_tokens_today: int
+    requests_last_minute: int
+    tokens_last_minute: int
+    caps: dict[str, int]
+    remaining_today: dict[str, int]
+    calls_by_status_today: dict[str, int]
+    cooldown_until: datetime | None
+
+
+class LLMUsage(BaseModel):
+    allow_paid: bool
+    providers: list[ProviderStatusOut]
+    usage: list[ProviderUsage]
+    note: str

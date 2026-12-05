@@ -1,9 +1,38 @@
 # PROGRESS
 
-_Last updated: 2026-12-05 (end of Sprint 1)_
+_Last updated: 2026-12-05 (Sprint 2 in progress)_
 
 ## Current sprint
-**Sprint 1, Foundation: exit gate passed.** Next: Sprint 2, Vertical slice (not started).
+**Sprint 2, Vertical slice: in progress.** Sprint 1 passed its exit gate (details below).
+
+### Sprint 2 progress
+- [x] LLM adapter layer, tested offline (117 tests pass, ruff + mypy clean):
+  provider-independent interface; Gemini (primary, free tier) and Groq (configurable
+  fallback) over httpx; deterministic fake; server-side keys (SecretStr, header auth,
+  never logged or stored); local per-minute/per-day request and token caps; usage ledger
+  `llm_calls` (migration 0003, round-tripped on Postgres); quota cooldowns (Gemini daily
+  reset at midnight Pacific); fallback rules; 503 `llm_unavailable` + Retry-After;
+  `GET /api/v1/llm/usage`; CLI `llm status|usage|ping`; `LLM_ALLOW_PAID=false` guard.
+- [x] Live check passed on 2026-12-05: `llm ping` returned schema-valid JSON from Gemini
+  `gemini-3.8-flash` (header auth + `responseJsonSchema` confirmed on generateContent)
+  and from Groq `openai/gpt-oss-20b` (strict json_schema). Real 429 bodies are not yet
+  observed; the parsers handle the documented shapes defensively.
+- [x] Fixed: log redaction hid token counts; tests read the developer's `.env`.
+- [x] Regulation acquisition, article parsing and article links (2026-12-05; 132 tests pass,
+  ruff + mypy clean). Evidence on PostgreSQL:
+  - `regulations discover`: 2025 F1 Sporting Regulations Issues 1-5 and the 2025 Appendix L
+    edition, all from fia.com listing links. Manifest `fia_regulations_2025.jsonl`.
+  - `regulations ingest`: 6 parsed. F1SR 393-398 articles/sub-articles per issue; Appendix L
+    Chapter IV 33 items (1-6 with lettered sub-items). 2006 articles in total.
+  - `verify`: 2006 articles / 2251 article spans and 72 incidents / 574 spans re-checked
+    against the stored PDFs: 0 problems.
+  - Decision citation parser v4 (re-parse of all 72): lists ("Articles 2 b) and 2 d)"),
+    "Art 2(d)", and two-family lines now parse. 79 citations: 25 `candidate` (F1SR, Issue 4
+    before 30 Apr 2025, Issue 5 after), 50 `candidate_later` (Appendix L), 4 `not_ingested`
+    (ISC Art. 12.2.1 i)), 0 unparsed, 0 not found.
+  - Re-runs: regulations 6 unchanged, decisions 72 unchanged.
+- [ ] Chunking, embeddings + Qdrant dense retrieval.
+- [ ] Citation validation, `POST /ask`, minimal Next.js UI.
 
 Exit criterion: "validated records with original source links". Evidence (all commands run
 on 2026-12-05):
@@ -50,6 +79,16 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 - Expand ingestion beyond the target categories and to 2024/2026 (spec: 200+ when available).
 
 ## Known issues and limitations
+- Regulation effective dates are unverified: fia.com lists publication dates only. Links are
+  `candidate` (latest issue published on/before the decision), not confirmed applicability.
+- The only 2025 Appendix L on fia.com was published 10 Dec 2025, after nearly all 2025
+  incidents (`candidate_later`). Earlier 2025 versions are not listed, so the text in force
+  at the time of each incident is not verified. Answers must say so.
+- Only Appendix L Chapter IV is parsed; the ISC body (e.g. Art. 12.2.1) is not ingested.
+- F1SR lettered items (a), b)) are kept inside their sub-article, not separate rows.
+- Listing dates have no time; regulation `published_at` is midnight UTC of the listed date.
+- Re-parsing decisions recreates incident rows, so incident IDs change after a
+  `PARSER_VERSION` bump (no record had been approved yet, so no review was lost).
 - `decisions.outcome` is decision-level: if the competitor is fined and the driver is only
   warned, the outcome is `penalty`. Per-recipient detail is in `penalties.recipient`. Sprint 4
   statistics must count by recipient.
@@ -70,12 +109,19 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 - `.env` now points `DATABASE_URL` at the compose Postgres. A SQLite copy of the same data
   remains in `data/processed/racecontrol.db`.
 
+## LLM provider notes (docs checked 2026-12-05)
+- Neither provider publishes fixed free-tier numbers in its docs (Gemini: AI Studio shows
+  them per project; Groq: the table's plan label is ambiguous). Local caps default to
+  conservative values; adjust them in `.env` to your account's limits.
+- Gemini's free tier may use prompts to improve Google's products. Fine for public FIA
+  text; matters for user-entered incident descriptions (Sprint 4 assessment mode).
+- Gemini deprecations: gemini-4-argon redirects to the paid gemini-4-carbon from
+  2026-12-15. Not used here, and blocked by the free-tier allowlist.
+
 ## Next implementation steps (Sprint 2: Vertical slice)
-1. Acquire the 2025 F1 Sporting Regulations issues and ISC Appendix L from fia.com
-   regulation pages; record issue/effective dates and their status.
-2. Article parser + chunking by article/sub-article; resolve `incident_article_links`.
+1. ~~Regulation acquisition, article parser, link resolution~~ done.
+2. Chunking by article/sub-article (regulations) and fact/outcome (decisions).
 3. Embedding provider interface (BGE-M3) + Qdrant collection; dense retrieval.
-4. LLM adapter interface with a deterministic fake provider and one real provider;
-   structured JSON output; citation validation against evidence spans.
+4. ~~LLM adapter~~ done; still to do: citation validation against evidence spans.
 5. `POST /api/v1/ask` and a minimal Next.js UI. Exit: one real sourced question answered
    end to end.

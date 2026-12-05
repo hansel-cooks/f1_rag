@@ -275,3 +275,31 @@ class IngestRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20))
     stats: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
+
+
+class LLMCall(Base):
+    """One row per LLM call attempt: usage tracking and the source for rate-limit checks.
+
+    Prompts are never stored; only a SHA-256 of system+prompt for correlation.
+    """
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    provider: Mapped[str] = mapped_column(String(30), index=True)
+    model: Mapped[str] = mapped_column(String(100))
+    purpose: Mapped[str] = mapped_column(String(40))
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    # in_flight | ok | quota_exhausted | local_cap | unavailable | auth_error | blocked |
+    # invalid | not_configured
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    sent: Mapped[bool] = mapped_column(Boolean, default=True)  # False: stopped before sending
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_tokens: Mapped[int] = mapped_column(Integer, default=0)  # reserved before call
+    latency_ms: Mapped[float | None] = mapped_column(Float)
+    retry_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
+    prompt_sha256: Mapped[str | None] = mapped_column(String(64))

@@ -33,6 +33,7 @@ from app.ingestion.persist import (
     store_raw,
     upsert_event,
 )
+from app.ingestion.regulations import resolve_article_links
 from app.ingestion.validate import validate_decision
 
 logger = logging.getLogger(__name__)
@@ -147,6 +148,12 @@ def ingest_entries(db: Session, adapter: SourceAdapter, entries: list[ManifestEn
 
     for season in seasons:
         stats.counts["other_parties_resolved"] += resolve_other_parties(db, season)
+    if seasons:
+        # Newly parsed decisions start with unresolved citations; link them to any
+        # regulations already ingested.
+        links = resolve_article_links(db)
+        stats.counts["article_links_linked"] += sum(
+            v for k, v in links.items() if k in ("resolved", "candidate", "candidate_later"))
     run.finished_at = datetime.now(UTC)
     run.status = "stopped" if stats.stopped_reason else "completed"
     run.stats = dict(stats.counts)

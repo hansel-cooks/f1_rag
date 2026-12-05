@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log, request_id_var
+from app.llm.base import AllProvidersUnavailableError
 
 logger = logging.getLogger("app.api")
 _CODES = {400: "invalid_input", 404: "not_found", 422: "schema_error", 429: "rate_limited",
@@ -59,6 +60,19 @@ def create_app() -> FastAPI:
         first = exc.errors()[0] if exc.errors() else {}
         loc = ".".join(str(x) for x in first.get("loc", []))
         return _error(422, f"{loc}: {first.get('msg', 'invalid request')}")
+
+    @app.exception_handler(AllProvidersUnavailableError)
+    async def llm_unavailable(_: Request, exc: AllProvidersUnavailableError) -> JSONResponse:
+        # Quota exhaustion or outage on every provider: a clear, retryable 503, with no
+        # provider internals or keys in the message.
+        resp = JSONResponse(status_code=503, content={
+            "code": "llm_unavailable",
+            "message": "The language model is temporarily unavailable (quota or outage). "
+                       "Evidence retrieval still works; try again later.",
+            "trace_id": request_id_var.get()})
+        if exc.retry_after:
+            resp.headers["retry-after"] = str(max(1, int(exc.retry_after)))
+        return resp
 
     app.include_router(router)
     return app

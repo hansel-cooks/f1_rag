@@ -7,6 +7,7 @@
     python -m app.ingestion.cli review show 12
     python -m app.ingestion.cli review approve 12 --note "checked against PDF"
     python -m app.ingestion.cli report
+    python -m app.ingestion.cli regulations discover|ingest|resolve|list --season 2025
 """
 
 from __future__ import annotations
@@ -22,7 +23,16 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.db.models import Decision, Document, EvidenceSpan, Incident, Participant
+from app.db.models import (
+    Article,
+    Decision,
+    Document,
+    EvidenceSpan,
+    Incident,
+    IncidentArticleLink,
+    Participant,
+    RegulationIssue,
+)
 from app.db.session import get_sessionmaker
 from app.ingestion.adapters.fia import FiaAdapter
 from app.ingestion.adapters.local import LocalAdapter
@@ -247,9 +257,139 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     bad("decision_text differs from its evidence span")
             if "fact_summary" not in fields_seen and "listing title" not in (inc.review_note or ""):
                 bad("fact_summary has no evidence span and no recorded fallback")
+        articles_checked, article_spans = _verify_articles(db, problems)
     print(json.dumps({"incidents_checked": checked, "spans_checked": spans_checked,
-                      "problems": problems}, indent=2))
+                      "articles_checked": articles_checked,
+                      "article_spans_checked": article_spans, "problems": problems}, indent=2))
     return 1 if problems else 0
+
+
+def _verify_articles(db: Session, problems: list[dict[str, object]]) -> tuple[int, int]:
+    """Re-extract each regulation PDF and check every article span and article text."""
+    import hashlib
+
+    from app.ingestion.regparser import page_texts
+
+    layouts = {"F1SR": "f1sr", "ISC:AppL": "appl"}
+    n_articles = n_spans = 0
+    for issue in db.scalars(select(RegulationIssue)):
+        doc = db.get(Document, issue.document_id) if issue.document_id else None
+        if doc is None or doc.status != "parsed":
+            continue
+        where = f"{issue.family} issue {issue.issue}"
+        if not doc.source_url.startswith("https://www.fia.com/"):
+            problems.append({"regulation": where, "problem": "source_url is not https fia.com"})
+        if not doc.local_path or not Path(doc.local_path).exists():
+            problems.append({"regulation": where, "problem": "raw PDF missing"})
+            continue
+        content = Path(doc.local_path).read_bytes()
+        if hashlib.sha256(content).hexdigest() != doc.sha256:
+            problems.append({"regulation": where, "problem": "sha256 mismatch"})
+        pages = page_texts(content, layouts[issue.family])
+        for art in db.scalars(select(Article).where(Article.issue_id == issue.id)):
+            n_articles += 1
+            spans = list(db.scalars(select(EvidenceSpan).where(
+                EvidenceSpan.record_type == "article", EvidenceSpan.record_id == art.id)
+                .order_by(EvidenceSpan.page, EvidenceSpan.start_offset)))
+            if not spans:
+                problems.append({"regulation": where, "article": art.article_path,
+                                 "problem": "article has no evidence span"})
+            for sp in spans:
+                n_spans += 1
+                if pages[sp.page - 1][sp.start_offset:sp.end_offset] != sp.excerpt:
+                    problems.append({"regulation": where, "article": art.article_path,
+                                     "problem": f"span {sp.id} does not match page {sp.page}"})
+            if "\n".join(sp.excerpt for sp in spans).strip() != art.text:
+                problems.append({"regulation": where, "article": art.article_path,
+                                 "problem": "article text differs from its spans"})
+    return n_articles, n_spans
+
+
+def cmd_llm(args: argparse.Namespace) -> int:
+    from app.llm.base import LLMError, LLMRequest
+    from app.llm.factory import build_llm_service
+
+    service, statuses = build_llm_service(get_settings(), get_sessionmaker())
+    if args.action == "status":
+        print(json.dumps({"allow_paid": get_settings().llm_allow_paid,
+                          "providers": [s.__dict__ for s in statuses]}, indent=2))
+        return 0 if any(s.enabled for s in statuses) else 1
+    if args.action == "usage":
+        print(json.dumps(service.usage(), indent=2, default=str))
+        return 0
+    # ping: one tiny structured request, to check keys and JSON mode end to end.
+    req = LLMRequest(
+        system="You are a connectivity check. Reply with JSON only.",
+        prompt='Return {"ok": true, "word": "pong"}.',
+        json_schema={"type": "object", "additionalProperties": False,
+                     "required": ["ok", "word"],
+                     "properties": {"ok": {"type": "boolean"}, "word": {"type": "string"}}},
+        schema_name="ping", max_output_tokens=256, purpose="ping")
+    try:
+        resp = service.generate(req)
+    except LLMError as e:
+        print(json.dumps({"ok": False, "error_type": type(e).__name__, "error": str(e),
+                          "retry_after": e.retry_after}, indent=2))
+        return 1
+    print(json.dumps({"ok": True, "provider": resp.provider, "model": resp.model,
+                      "attempts": resp.attempts, "data": resp.data,
+                      "usage": resp.usage.__dict__, "latency_ms": round(resp.latency_ms)},
+                     indent=2))
+    return 0
+
+
+def _reg_manifest_path(season: int) -> Path:
+    return get_settings().manifest_dir / f"fia_regulations_{season}.jsonl"
+
+
+def cmd_regulations(args: argparse.Namespace) -> int:
+    from app.ingestion.regulations import (
+        discover_regulations,
+        ingest_regulations,
+        resolve_article_links,
+    )
+
+    s = get_settings()
+    path = _reg_manifest_path(args.season)
+    if args.action == "discover":
+        with _client() as client:
+            found = discover_regulations(client, args.season)
+        write_manifest(path, merge(read_manifest(path), found))
+        print(json.dumps({"manifest": str(path), "discovered": [
+            {"family": e.extra["family"], "issue": e.extra["issue"], "title": e.title,
+             "published": e.extra.get("published_raw")} for e in found]}, indent=2))
+        return 0 if found else 1
+    if args.action == "ingest":
+        entries = read_manifest(path)
+        if not entries:
+            print(f"manifest {path} is empty; run regulations discover first", file=sys.stderr)
+            return 2
+        with _client() as client, get_sessionmaker()() as db:
+            updated, stats = ingest_regulations(db, FiaAdapter(client), entries, s.raw_dir)
+        write_manifest(path, _apply(entries, updated))
+        print(json.dumps({"counts": dict(stats.counts), "issues": stats.issues,
+                          "stopped_reason": stats.stopped_reason}, indent=2))
+        return 1 if stats.stopped_reason else 0
+    with get_sessionmaker()() as db:
+        if args.action == "resolve":
+            counts = resolve_article_links(db)
+            db.commit()
+            print(json.dumps({"links_by_status": dict(counts)}, indent=2))
+            return 0
+        out = []
+        for iss in db.scalars(select(RegulationIssue).order_by(
+                RegulationIssue.family, RegulationIssue.published_at)):
+            doc = db.get(Document, iss.document_id) if iss.document_id else None
+            n = db.scalar(select(func.count()).select_from(Article)
+                          .where(Article.issue_id == iss.id))
+            out.append({"id": iss.id, "family": iss.family, "season": iss.season,
+                        "issue": iss.issue, "published_at": str(iss.published_at),
+                        "effective_date_status": iss.effective_date_status, "articles": n,
+                        "url": doc.source_url if doc else None,
+                        "parse_warnings": doc.error if doc else None})
+        links = Counter(db.scalars(select(IncidentArticleLink.resolution_status)))
+        print(json.dumps({"issues": out, "links_by_status": dict(links)}, indent=2))
+        return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -287,6 +427,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     ver = sub.add_parser("verify", help="re-check real records against stored PDFs")
     ver.set_defaults(func=cmd_verify)
+
+    reg = sub.add_parser("regulations", help="discover, ingest and link FIA regulations")
+    reg.add_argument("action", choices=["discover", "ingest", "resolve", "list"])
+    reg.add_argument("--season", type=int, default=2025)
+    reg.set_defaults(func=cmd_regulations)
+
+    llm = sub.add_parser("llm", help="LLM provider status, usage, and a live connectivity ping")
+    llm.add_argument("action", choices=["status", "usage", "ping"])
+    llm.set_defaults(func=cmd_llm)
     return p
 
 
