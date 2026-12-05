@@ -70,6 +70,25 @@ advantage, unsafe rejoin, impeding (including no-further-action outcomes). Raw P
 Synthetic fixtures are excluded unless `include_synthetic=true`, and superseded or rejected
 records are excluded unless `include_inactive=true`.
 
+## LLM providers
+
+Gemini (free tier) is the primary provider, with Groq as a fallback. Both use free keys:
+
+1. Gemini: create a key at https://aistudio.google.com/apikey. Do not set up billing.
+2. Groq: create a key at https://console.groq.com/keys. The free plan is the default.
+3. Put them in `.env` as `GEMINI_API_KEY=` and `GROQ_API_KEY=`, and never in code or chat.
+4. Check with `..\.venv\Scripts\python -m app.ingestion.cli llm ping` (one tiny request).
+
+Paid usage is never enabled automatically. With `LLM_ALLOW_PAID=false` (the default),
+paid-only Gemini models are refused, Groq paid service tiers are never requested, and
+every provider must have positive local caps. When caps or provider quotas run out,
+the next provider is tried. If none is available the API returns
+`503 llm_unavailable` with `Retry-After`. Usage per provider is at
+`GET /api/v1/llm/usage` and `cli llm usage`.
+
+Privacy: on Gemini's free tier, Google may use prompts and responses to improve its
+products.
+
 ## Tests
 
 ```powershell

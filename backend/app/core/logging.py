@@ -8,7 +8,14 @@ from datetime import UTC, datetime
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
-_REDACT_KEYS = ("api_key", "password", "secret", "token")
+_REDACT_PARTS = ("api_key", "apikey", "password", "secret", "authorization", "credential")
+
+
+def is_sensitive(key: str) -> bool:
+    """Field names that may hold secrets. Token *counts* (input_tokens) are not secrets."""
+    k = key.lower()
+    return any(p in k for p in _REDACT_PARTS) or k in ("token", "key") or k.endswith(
+        ("_token", "_key"))
 
 
 class JsonFormatter(logging.Formatter):
@@ -25,7 +32,7 @@ class JsonFormatter(logging.Formatter):
         extra = getattr(record, "fields", None)
         if isinstance(extra, dict):
             for k, v in extra.items():
-                payload[k] = "***" if any(s in k.lower() for s in _REDACT_KEYS) else v
+                payload[k] = "***" if is_sensitive(k) else v
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str)

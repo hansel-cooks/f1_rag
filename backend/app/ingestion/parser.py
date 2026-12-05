@@ -18,7 +18,7 @@ from datetime import date, datetime
 
 import pdfplumber
 
-PARSER_VERSION = "decision-v3"  # bump whenever parsed/validated output changes
+PARSER_VERSION = "decision-v4"  # bump whenever parsed/validated output changes
 
 LABELS = ["No / Driver", "Competitor", "Time", "Session", "Fact", "Infringement", "Decision",
           "Reason"]
@@ -248,33 +248,51 @@ def infringement_status(infringement: str | None, outcome: str) -> str:
     return "unknown"
 
 
-_ISC_APP = re.compile(
-    r"Appendix\s+([A-Z])\s*,?\s*Chapter\s+([IVX]+)\s*,?\s*Article\s+(\d+(?:\.\d+)*)\s*([a-z])?\)?",
+_REF = re.compile(
+    r"\b(?:Articles?|Art\.?)\s+"
+    r"(\d+(?:\.\d+)*\s*(?:\(?[a-z]{1,4}\))?(?:\s*(?:,|and|&)\s*\d+(?:\.\d+)*\s*(?:\(?[a-z]{1,4}\))?)*)",
     re.I)
-_ARTICLE = re.compile(r"Article\s+(\d+(?:\.\d+)*)(?:\s*([a-z])\))?", re.I)
+_REF_ITEM = re.compile(r"(\d+(?:\.\d+)*)\s*(?:\(?([a-z]{1,4})\))?", re.I)
+_APPENDIX_BEFORE = re.compile(r"Appendix\s+([A-Z])\s*,?\s*Chapter\s+([IVX]+)\s*,?\s*$", re.I)
+_FAMILY_AFTER = re.compile(r"Sporting\s+Regulations|F1SR|Sporting\s+Code|\bISC\b", re.I)
+
+
+def _family(phrase: str) -> str:
+    p = phrase.lower()
+    return "F1SR" if ("regulations" in p or p == "f1sr") else "ISC"
 
 
 def parse_article_refs(infringement: str | None) -> list[ArticleRef]:
+    """Every article cited in an Infringement line, each with its own rule family.
+
+    Handles lists ("Articles 2 b) and 2 d)"), short forms ("Art 2(d)", "Art 2 (d)") and lines
+    citing two families ("Article 33.3 of the ... Sporting Regulations and Article 12.2.1 i) of
+    the International Sporting Code"). The family of each citation is the first family named
+    after it; an "Appendix X, Chapter Y" prefix makes it an ISC appendix path.
+    """
     if not infringement:
         return []
     flat = _flat(infringement)
     ref_type = "alleged_breach" if flat.lower().startswith("alleged") else "breach"
-    refs: list[ArticleRef] = []
-    is_isc = "sporting code" in flat.lower()
-    is_sr = "sporting regulations" in flat.lower()
-    for m in _ISC_APP.finditer(flat):
-        app, chap, art, sub = m.groups()
-        path: str | None = f"ISC:App{app.upper()}.{chap.upper()}.{art}" + (f"({sub})" if sub else "")
-        refs.append(ArticleRef(ref_type, flat, path))
-    if not refs:
-        family = "ISC" if is_isc and not is_sr else "F1SR" if is_sr and not is_isc else None
-        for m in _ARTICLE.finditer(flat):
-            art, sub = m.groups()
-            path = f"{family}:{art}" + (f"({sub})" if sub else "") if family else None
-            refs.append(ArticleRef(ref_type, flat, path))
-    if not refs:
-        refs.append(ArticleRef(ref_type, flat, None))
-    return refs
+    paths: list[str | None] = []
+    for m in _REF.finditer(flat):
+        app = _APPENDIX_BEFORE.search(flat[max(0, m.start() - 60):m.start()])
+        fam_m = _FAMILY_AFTER.search(flat, m.end())
+        family = "ISC" if app else (_family(fam_m.group(0)) if fam_m else None)
+        for item in _REF_ITEM.finditer(m.group(1)):
+            num, sub = item.group(1), (item.group(2) or "").lower()
+            suffix = f"({sub})" if sub else ""
+            if app:
+                path: str | None = f"ISC:App{app.group(1).upper()}.{app.group(2).upper()}.{num}{suffix}"
+            elif family:
+                path = f"{family}:{num}{suffix}"
+            else:
+                path = None
+            if path is None or path not in paths:
+                paths.append(path)
+    if not paths:
+        paths.append(None)
+    return [ArticleRef(ref_type, flat, p) for p in paths]
 
 
 # -- main entry -----------------------------------------------------------------------------

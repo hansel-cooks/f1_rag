@@ -24,6 +24,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.ingestion.manifest import read_manifest
+from app.llm.deps import get_llm
 from app.schemas.api import (
     ArticleRefOut,
     ComponentHealth,
@@ -35,13 +36,39 @@ from app.schemas.api import (
     IncidentDetail,
     IncidentPage,
     IncidentSummary,
+    LLMUsage,
     ParticipantOut,
     PenaltyOut,
+    ProviderStatusOut,
+    ProviderUsage,
     SourceRef,
 )
 
 router = APIRouter(prefix="/api/v1")
 DB = Annotated[Session, Depends(get_db)]
+
+
+def _provider_health() -> ComponentHealth:
+    _, statuses = get_llm()
+    enabled = [f"{p.name}:{p.model}" for p in statuses if p.enabled]
+    if not enabled:
+        return ComponentHealth(status="unavailable", detail="no LLM provider configured")
+    disabled = [p.name for p in statuses if not p.enabled]
+    detail = "order: " + ", ".join(enabled) + (f"; disabled: {', '.join(disabled)}"
+                                                  if disabled else "")
+    return ComponentHealth(status="configured", detail=detail)
+
+
+@router.get("/llm/usage", response_model=LLMUsage)
+def llm_usage() -> LLMUsage:
+    service, statuses = get_llm()
+    return LLMUsage(
+        allow_paid=get_settings().llm_allow_paid,
+        providers=[ProviderStatusOut(**p.__dict__) for p in statuses],
+        usage=[ProviderUsage(**u) for u in service.usage()],  # type: ignore[arg-type]
+        note="Caps are local safety limits, not the providers' quotas. Check your Gemini "
+             "limits in AI Studio and Groq limits in the Groq console.",
+    )
 
 
 @router.get("/health", response_model=Health)
@@ -51,13 +78,12 @@ def health(db: DB) -> Health:
         database = ComponentHealth(status="ok")
     except Exception as e:  # noqa: BLE001
         database = ComponentHealth(status="unavailable", detail=type(e).__name__)
-    s = get_settings()
     return Health(
         status="ok" if database.status == "ok" else "degraded",
         database=database,
         # Vector index arrives in Sprint 2; report it honestly rather than as healthy.
         index=ComponentHealth(status="not_built", detail="retrieval index is a Sprint 2 item"),
-        provider=ComponentHealth(status="configured", detail=s.llm_provider),
+        provider=_provider_health(),
     )
 
 

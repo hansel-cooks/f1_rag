@@ -25,8 +25,8 @@ fake provider, Next.js + TypeScript + Tailwind, and Playwright.
 
 ## Repository layout
 ```
-backend/app/{api,core,schemas,db,ingestion}   # retrieval/, steward/ come in later sprints
-backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient
+backend/app/{api,core,schemas,db,ingestion,llm}  # retrieval/, steward/ come later
+backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls
 backend/tests/                                # offline; synthetic fixtures only
 data/manifests/   (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
@@ -58,6 +58,20 @@ Do not create empty placeholder modules for later sprints.
 5. Portable migrations (batch mode, no PG-only types) so SQLite and Postgres both work.
    Relative DATA_DIR resolves against the repo root.
 6. A missing Fact line falls back to the FIA listing title, and the record goes to review.
+7. LLM layer (`app/llm/`): provider-independent `LLMRequest`/`LLMResponse` + typed errors.
+   Gemini primary, Groq fallback, fake for tests; plain httpx, no SDKs. Every call is a row
+   in `llm_calls` (tokens, status, prompt hash, never prompt text). Local caps and quota
+   cooldowns are read from that table. Gemini's daily window resets at midnight Pacific;
+   Groq uses a rolling 24 h window. Quota/outage/auth errors fall back; blocked or invalid
+   output does not. All providers down → 503 `llm_unavailable` with Retry-After.
+   `LLM_ALLOW_PAID=false` refuses non-free Gemini models and zero (unlimited) caps; Groq
+   `service_tier` is never sent. Gemini key goes in the `x-goog-api-key` header, not the URL.
+8. Regulations (`regparser.py`, `regulations.py`, `REG_PARSER_VERSION`): F1SR issues and the
+   Appendix L edition (Chapter IV only, English = right half of each page). Issues are
+   `effective_date_status='unverified'` (fia.com gives publication dates only). Links pick
+   the latest issue published on/before the decision (`candidate`) or else the earliest
+   later one (`candidate_later`); only a verified [from, to) gives `resolved`. Never present
+   a candidate as the confirmed applicable version.
 
 ## Data sources and ingestion rules
 - FIA F1 documents: discover from HTML (championship → season option → event options →
@@ -70,6 +84,10 @@ Do not create empty placeholder modules for later sprints.
   fetched_at, sha256, parser version, status.
 - Raw PDFs stay in data/raw (git-ignored); never commit or bundle the corpus.
 - Failures stay in the manifest and in documents (`fetch_failed`, `quarantined`).
+- Regulations: from fia.com/regulation/category/110 (F1) and /123 (ISC), whose groupings are
+  sibling `view-grouping-header` + `view-grouping-content` blocks. Manifest
+  `data/manifests/fia_regulations_<season>.jsonl`. The source repeats some sub-article
+  numbers (2025 Issue 5: 23.6, 58.8); they stay under one path with a parse warning.
 - Synthetic fixtures: season 2099, invented names, footer "SYNTHETIC FIXTURE - NOT AN FIA
   DOCUMENT", `is_synthetic=true`; excluded from real results by default.
 
@@ -90,7 +108,9 @@ logos or imply affiliation.
 ..\.venv\Scripts\python -m app.ingestion.cli ingest --season 2025 [--limit N] [--categories a,b]
 ..\.venv\Scripts\python -m app.ingestion.cli review list|show|approve|reject ...
 ..\.venv\Scripts\python -m app.ingestion.cli report
+..\.venv\Scripts\python -m app.ingestion.cli regulations discover|ingest|resolve|list [--season 2025]
 ..\.venv\Scripts\python -m app.ingestion.cli verify          # re-check records against stored PDFs
+..\.venv\Scripts\python -m app.ingestion.cli llm status|usage|ping   # ping sends one real request
 ..\.venv\Scripts\uvicorn app.api.main:app --reload        # docs at /docs
 ..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
 docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (tested 2026-12-05)
@@ -99,7 +119,6 @@ docker compose up -d --build                              # Postgres + Qdrant + 
 ## Environment
 - Docker Desktop is installed; `docker` is not on Git Bash's PATH. Use PowerShell or prepend
   `C:\Program Files\Docker\Docker\resources\bin` (builds need its credential helper).
-esourcesbin` (builds need its credential helper).
 - The user's Docker Desktop login is theirs; nothing here needs it, so leave it alone.
 
 ## Avoid
@@ -108,4 +127,6 @@ esourcesbin` (builds need its credential helper).
 - Treating summons/allegations as confirmed infringements; guidelines as binding rules;
   "video reviewed" as possession of video evidence.
 - Bias claims from raw penalty frequencies; letting an LLM produce counts or SQL.
+- Enabling paid LLM usage, raising caps past free limits, or sending user-sensitive text to
+  Gemini's free tier (Google may use free-tier prompts to improve its products).
 - Kubernetes, graph DBs, message brokers, autonomous agent loops in Phase 1.

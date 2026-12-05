@@ -27,6 +27,9 @@ def client(db_url, fixture_copy, tmp_path, monkeypatch):
             yield s
 
     monkeypatch.setattr(routes, "get_settings", lambda: Settings(data_dir=tmp_path))
+    from app.llm.factory import build_llm_service
+    llm = build_llm_service(Settings(llm_provider="fake", llm_fallbacks="groq"), maker)
+    monkeypatch.setattr(routes, "get_llm", lambda: llm)
     app = create_app()
     app.dependency_overrides[get_db] = _db
     with TestClient(app) as c:
@@ -115,3 +118,37 @@ def test_coverage_reports_failures_honestly(client):
 def test_relative_data_dir_resolves_to_repo_root():
     from app.core.config import _REPO_ROOT
     assert Settings(data_dir="./data").data_dir == (_REPO_ROOT / "data").resolve()
+
+
+def test_health_reports_llm_providers(client):
+    prov = client.get("/api/v1/health").json()["provider"]
+    assert prov["status"] == "configured"
+    assert "fake:" in prov["detail"] and "disabled: groq" in prov["detail"]
+
+
+def test_llm_usage_endpoint(client):
+    body = client.get("/api/v1/llm/usage").json()
+    assert body["allow_paid"] is False
+    assert [(p["name"], p["enabled"]) for p in body["providers"]] == [("fake", True),
+                                                                      ("groq", False)]
+    assert body["usage"][0]["requests_today"] == 0
+    assert "test-" not in str(body)
+
+
+def test_llm_unavailable_is_a_clean_503():
+    from fastapi.testclient import TestClient
+
+    from app.llm.base import AllProvidersUnavailableError, QuotaExhaustedError
+
+    app = create_app()
+
+    @app.get("/boom")
+    def boom():
+        raise AllProvidersUnavailableError(
+            "x", [QuotaExhaustedError("gemini quota", "gemini", 30.0)], 30.0)
+
+    r = TestClient(app).get("/boom")
+    assert r.status_code == 503
+    assert r.json()["code"] == "llm_unavailable" and r.json()["trace_id"]
+    assert r.headers["retry-after"] == "30"
+    assert "gemini" not in r.json()["message"]

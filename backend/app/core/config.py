@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -14,9 +14,33 @@ class Settings(BaseSettings):
 
     database_url: str = f"sqlite:///{(_REPO_ROOT / 'data' / 'processed' / 'racecontrol.db').as_posix()}"
     qdrant_url: str = "http://localhost:6333"
+    # LLM providers. Keys are server-side only (SecretStr: never logged or serialised).
+    # LLM_PROVIDER is the primary; LLM_FALLBACKS is a comma-separated ordered list.
+    # LLM_MODEL / LLM_API_KEY (spec names) apply to the primary when its own vars are unset.
     llm_provider: str = "fake"
+    llm_fallbacks: str = ""
     llm_model: str = ""
-    llm_api_key: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    llm_allow_paid: bool = False
+    llm_timeout: float = 60.0
+    llm_max_output_tokens: int = 2048
+
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-3.8-flash"
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = "openai/gpt-oss-20b"
+
+    # Local safety caps, enforced before every call. They are NOT the providers' limits
+    # (Google shows free-tier limits only in AI Studio; Groq's table is per account), so
+    # they are set conservatively. Check your account pages and lower them if needed.
+    gemini_rpm: int = 10
+    gemini_rpd: int = 200
+    gemini_tpm: int = 100_000
+    gemini_tpd: int = 1_000_000
+    groq_rpm: int = 30
+    groq_rpd: int = 1_000
+    groq_tpm: int = 8_000
+    groq_tpd: int = 200_000
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = _REPO_ROOT / "data"

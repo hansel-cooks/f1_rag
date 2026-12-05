@@ -61,7 +61,7 @@ def test_end_to_end(db, fixture_copy, tmp_path):
         "time_penalty", 10.0, "seconds")
     assert sorted(p.penalty_type for p in dec.penalties) == ["penalty_points", "time_penalty"]
     assert dec.article_links[0].article_path == "ISC:AppL.IV.2(d)"
-    assert dec.article_links[0].resolution_status == "unresolved"
+    assert dec.article_links[0].resolution_status == "not_ingested"  # no 2099 rules ingested
 
     # Two-page document: reasoning span covers both pages.
     pages = set(db.scalars(select(EvidenceSpan.page).where(
