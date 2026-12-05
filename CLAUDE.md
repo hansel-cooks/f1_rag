@@ -25,8 +25,8 @@ fake provider, Next.js + TypeScript + Tailwind, and Playwright.
 
 ## Repository layout
 ```
-backend/app/{api,core,schemas,db,ingestion,llm,retrieval}  # steward/ comes later
-backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text
+backend/app/{api,core,schemas,db,ingestion,llm,retrieval,ask}  # steward/ comes later
+backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces
 backend/tests/                                # offline; synthetic fixtures only
 data/manifests/   (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
@@ -79,6 +79,12 @@ Do not create empty placeholder modules for later sprints.
    citations always come from SQL). Builds are offline and idempotent (re-embed only changed
    text). Exact article references outrank dense hits; identical wording across issues is
    merged to the newest issue. Synthetic chunks excluded unless asked.
+10. /ask (`app/ask/`): deterministic router -> evidence E1..En (fenced, untrusted) -> JSON
+   claims -> server-side citation validation (ids exist, each claim cited, numbers present
+   in cited text) -> one retry -> evidence_only. Never return a citation that was not
+   validated. Warnings come from metadata, not the model. `ask_traces` stores a question
+   hash, never the question. Gemini thinking defaults to `GEMINI_THINKING_LEVEL=low`
+   (thought tokens count against the output cap).
 
 ## Data sources and ingestion rules
 - FIA F1 documents: discover from HTML (championship → season option → event options →

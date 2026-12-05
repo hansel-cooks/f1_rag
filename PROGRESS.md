@@ -42,7 +42,28 @@ _Last updated: 2026-12-05 (Sprint 2 in progress)_
     priority; identical wording in Issues 1-5 merged, newest issue shown); "more than one
     change of direction" -> Appendix L IV.2(b) first; impeding / unsafe-rejoin queries return
     matching 2025 decisions. Recall@5 / MRR are Sprint 3 work on a labelled query set.
-- [ ] Citation validation, `POST /ask`, minimal Next.js UI.
+- [x] Citation validation and `POST /api/v1/ask` (2026-12-05; 165 tests pass, ruff + mypy
+  clean). Router (season / event / driver / article refs from DB names) -> 4 article + 4
+  decision hits (dense floor 0.5, untuned; exact article refs always kept) -> Gemini JSON
+  claims citing E1..En -> validation (ids exist, every claim cited, numbers present in the
+  cited evidence) -> one retry -> else evidence_only. No evidence: insufficient_evidence
+  without a model call. Warnings from metadata (unverified effective dates, rule version
+  published after the event, unreviewed records, synthetic). `ask_traces` (migration 0005,
+  round-tripped on PostgreSQL) stores retrieval ids, cited ids, model, attempts, latency,
+  index version and a question hash (never the text).
+- [x] **Sprint 2 exit criterion met on 2026-12-05**: real sourced questions answered end to
+  end through the API with Gemini `gemini-3.8-flash`:
+  - "Under the 2025 rules, when may a driver rejoin the track after leaving it?" -> 3 claims,
+    all validated on the first attempt, citing F1SR Issue 5 Art. 33.3 (p. 41) and Appendix L
+    IV.2(c) (p. 55), with the unverified-effective-date warning.
+  - "Why was Yuki Tsunoda penalised at the Qatar Grand Prix?" -> router resolved event and
+    driver; 4 validated claims (2 c) breach, track limits 3 times + black and white flag +
+    a fourth time, 5 second penalty), checked by hand against the decision text.
+  - Before two fixes, the second question was rejected once ("Car 22" not in the cited chunk;
+    evidence labels now name the cars) and then truncated by Gemini (MAX_TOKENS: thinking
+    tokens share the output cap; `GEMINI_THINKING_LEVEL=low` now, ask cap 4096). Output
+    tokens fell from 1034 to 200 after the change.
+- [ ] Minimal Next.js UI (question box, answer with validated citations, source links).
 
 Exit criterion: "validated records with original source links". Evidence (all commands run
 on 2026-12-05):
@@ -89,6 +110,15 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 - Expand ingestion beyond the target categories and to 2024/2026 (spec: 200+ when available).
 
 ## Known issues and limitations
+- /ask latency is high: ~30 s per Gemini call even with low thinking, plus ~15 s to load
+  BGE-M3 on the first query in a process. Not yet measured systematically.
+- The dense relevance floor (0.5) and the 4+4 evidence split are set by inspection, not
+  tuned. Citation validation checks that ids exist and numbers appear in the cited text;
+  it cannot prove a claim is fully supported (human-reviewed sample is Sprint 3+).
+- The Docker backend image has no embedding model, so /ask there returns 503
+  `index_unavailable`. Run the API from the local venv until the image includes it.
+- `thinkingConfig.thinkingLevel` for generateContent is inferred from Google's thinking docs
+  (which show the Interactions API form) and confirmed only by a live call being accepted.
 - Dense search alone ranks some unrelated regulation text closely (e.g. "change of
   direction" also returns car-count articles at ~0.5). BM25, reranking and a labelled
   evaluation set are Sprint 3.

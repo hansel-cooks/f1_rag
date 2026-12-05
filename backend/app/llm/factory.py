@@ -51,7 +51,8 @@ def _build_one(name: str, settings: Settings, primary: bool,
         key = settings.gemini_api_key.get_secret_value() or generic_key
         lim = Limits(settings.gemini_rpm, settings.gemini_rpd, settings.gemini_tpm,
                      settings.gemini_tpd, day_reset_tz=PACIFIC)
-        return GeminiProvider(key, model, settings.llm_timeout, t), lim
+        return GeminiProvider(key, model, settings.llm_timeout, t,
+                              thinking_level=settings.gemini_thinking_level), lim
     if name == "groq":
         model = settings.llm_model if primary and settings.llm_model else settings.groq_model
         key = settings.groq_api_key.get_secret_value() or generic_key

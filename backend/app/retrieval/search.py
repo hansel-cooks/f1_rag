@@ -32,6 +32,7 @@ class SpanRef:
     page: int
     start_offset: int
     end_offset: int
+    section: str = ""
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Hit:
     title: str | None
     spans: list[SpanRef]
     is_synthetic: bool
+    article_id: int | None = None
     article_path: str | None = None
     family: str | None = None
     issue: str | None = None
@@ -141,7 +143,7 @@ class DenseRetriever:
                 continue
             doc = self.db.get(Document, c.document_id)
             assert doc is not None
-            refs = [SpanRef(s.id, s.page, s.start_offset, s.end_offset)
+            refs = [SpanRef(s.id, s.page, s.start_offset, s.end_offset, s.section)
                     for sid in c.span_ids if (s := spans.get(sid))]
             hit = Hit(chunk_id=c.id, score=round(score, 4), match=how, kind=c.kind, text=c.text,
                       content_hash=c.content_hash,
@@ -152,6 +154,7 @@ class DenseRetriever:
                 art = self.db.get(Article, c.article_id)
                 issue = self.db.get(RegulationIssue, art.issue_id) if art else None
                 if art and issue:
+                    hit.article_id = art.id
                     hit.article_path, hit.family = art.article_path, issue.family
                     hit.issue, hit.issue_id = issue.issue, issue.id
                     hit.issue_published_at = (issue.published_at.date().isoformat()
@@ -161,7 +164,12 @@ class DenseRetriever:
                 inc = self.db.get(Incident, c.incident_id)
                 if inc:
                     hit.event_name, hit.session = inc.event.name, inc.session
-                    hit.extra = {"category": inc.category, "review_status": inc.review_status}
+                    cars = ", ".join(
+                        f"car {p.car_number}" + (f" {p.driver.full_name}" if p.driver else "")
+                        for p in sorted(inc.participants,
+                                        key=lambda p: (p.role != "subject", p.car_number or 0)))
+                    hit.extra = {"category": inc.category, "review_status": inc.review_status,
+                                 "cars": cars}
             hits.append(hit)
         return hits
 
