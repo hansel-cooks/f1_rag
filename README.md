@@ -26,6 +26,9 @@ Requires Python 3.12+ (developed on 3.13).
 ```powershell
 py -3.13 -m venv .venv
 .venv\Scripts\python -m pip install -e "backend[dev]"
+# optional, for the search index (~250 MB of packages, then ~2.3 GB model on first build):
+.venv\Scripts\python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\python -m pip install -e "backend[embeddings]"
 Copy-Item .env.example .env   # then set DATABASE_URL=sqlite:///./data/processed/racecontrol.db
 cd backend
 ..\.venv\Scripts\alembic upgrade head

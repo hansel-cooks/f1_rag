@@ -25,8 +25,8 @@ fake provider, Next.js + TypeScript + Tailwind, and Playwright.
 
 ## Repository layout
 ```
-backend/app/{api,core,schemas,db,ingestion,llm}  # retrieval/, steward/ come later
-backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls
+backend/app/{api,core,schemas,db,ingestion,llm,retrieval}  # steward/ comes later
+backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text
 backend/tests/                                # offline; synthetic fixtures only
 data/manifests/   (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
@@ -72,6 +72,13 @@ Do not create empty placeholder modules for later sprints.
    the latest issue published on/before the decision (`candidate`) or else the earliest
    later one (`candidate_later`); only a verified [from, to) gives `resolved`. Never present
    a candidate as the confirmed applicable version.
+9. Retrieval (`app/retrieval/`, `CHUNKER_VERSION`): chunks built from evidence spans
+   (articles by sub-article; decisions as fact / outcome / reason, facts embedded apart from
+   outcomes), <=700 est. tokens, 60 overlap. BGE-M3 dense vectors in Qdrant via plain httpx
+   (`rc_chunks__<model>`, point id = chunks.id, payload = filter fields only; text and
+   citations always come from SQL). Builds are offline and idempotent (re-embed only changed
+   text). Exact article references outrank dense hits; identical wording across issues is
+   merged to the newest issue. Synthetic chunks excluded unless asked.
 
 ## Data sources and ingestion rules
 - FIA F1 documents: discover from HTML (championship → season option → event options →
@@ -111,6 +118,7 @@ logos or imply affiliation.
 ..\.venv\Scripts\python -m app.ingestion.cli regulations discover|ingest|resolve|list [--season 2025]
 ..\.venv\Scripts\python -m app.ingestion.cli verify          # re-check records against stored PDFs
 ..\.venv\Scripts\python -m app.ingestion.cli llm status|usage|ping   # ping sends one real request
+..\.venv\Scripts\python -m app.retrieval.cli build|status|search "query" [--kind article|decision]
 ..\.venv\Scripts\uvicorn app.api.main:app --reload        # docs at /docs
 ..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
 docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (tested 2026-12-05)
@@ -120,6 +128,9 @@ docker compose up -d --build                              # Postgres + Qdrant + 
 - Docker Desktop is installed; `docker` is not on Git Bash's PATH. Use PowerShell or prepend
   `C:\Program Files\Docker\Docker\resources\bin` (builds need its credential helper).
 - The user's Docker Desktop login is theirs; nothing here needs it, so leave it alone.
+- Embeddings: torch 2.15 CPU + sentence-transformers 6.3 in .venv; BGE-M3 cached in
+  ~/.cache/huggingface. Use HF_HUB_OFFLINE=1 after the first download; if a download fails in
+  Xet, set HF_HUB_DISABLE_XET=1. CPU only (the Intel Arc iGPU is not used).
 
 ## Avoid
 - Fabricating data, URLs, API responses, citations, metrics or official decisions.

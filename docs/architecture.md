@@ -21,7 +21,11 @@ fia.com regulation pages -> `regulations discover` -> `fia_regulations_<season>.
 fetch -> `regparser` (layout-specific page text, articles with spans) -> `regulation_issues`,
 `articles`, `evidence_spans(record_type='article')` -> `resolve_article_links`.
 
-Not built yet: chunking, Qdrant/BM25 indexes, /ask, /precedents, /assess, /stats, frontend.
+Retrieval (`app/retrieval`): `chunking` (articles, decision fact/outcome/reason, from spans)
+-> `indexer` (sync `chunks`, embed changed text, Qdrant upsert) -> `search.DenseRetriever`
+(exact-article priority, filters, as-of cutoff, issue merge). CLI `app.retrieval.cli`.
+
+Not built yet: BM25 + reranking, /ask, /precedents, /assess, /stats, frontend.
 
 ## Module map
 
@@ -42,6 +46,7 @@ Not built yet: chunking, Qdrant/BM25 indexes, /ask, /precedents, /assess, /stats
 | `backend/app/ingestion/regulations.py` | regulation discovery, persistence, issue selection, link resolution |
 | `backend/app/llm` | provider-independent LLM interface, Gemini/Groq/fake, caps and usage ledger |
 | `backend/app/ingestion/cli.py` | `discover`, `ingest`, `ingest-local`, `review`, `report`, `verify`, `regulations`, `llm` |
+| `backend/app/retrieval` | chunking, embedders (BGE-M3, fake), Qdrant/in-memory stores, indexer, dense search |
 | `backend/app/api` | FastAPI app, error envelope, read-only routes |
 
 ## Key decisions
@@ -75,3 +80,7 @@ Not built yet: chunking, Qdrant/BM25 indexes, /ask, /precedents, /assess, /stats
    side; pdfplumber crops the right half so article text is English only. Only Chapter IV
    (code of driving conduct on circuits) is parsed; the end-of-document amendment section
    repeats chapter headings and is never re-entered.
+9. **Vectors hold no text.** Qdrant points carry only filter fields and a content hash;
+   chunk text, spans and URLs are read from PostgreSQL, so a citation never comes from a
+   stale vector payload. Qdrant is spoken to over REST with httpx (no SDK), and an in-memory
+   store with the same filter semantics backs the tests.

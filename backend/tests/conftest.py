@@ -61,5 +61,6 @@ def _no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     for var in ("GEMINI_API_KEY", "GROQ_API_KEY", "LLM_API_KEY", "LLM_PROVIDER",
-                "LLM_FALLBACKS", "LLM_MODEL", "LLM_ALLOW_PAID", "DATABASE_URL"):
+                "LLM_FALLBACKS", "LLM_MODEL", "LLM_ALLOW_PAID", "DATABASE_URL",
+                "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "QDRANT_URL"):
         monkeypatch.delenv(var, raising=False)

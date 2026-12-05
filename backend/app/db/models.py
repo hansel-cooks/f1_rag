@@ -261,7 +261,17 @@ class Chunk(Base):
     incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"))
     span_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
     content_hash: Mapped[str] = mapped_column(String(64), index=True)
-    index_version: Mapped[str] = mapped_column(String(20))
+    index_version: Mapped[str] = mapped_column(String(20), index=True)  # chunker version
+    # Added in 0004. kind: article | decision_fact | decision_outcome | decision_reason.
+    # text is the source wording shown to users; embed_text adds parent context for search.
+    kind: Mapped[str] = mapped_column(String(30), index=True, default="article")
+    part: Mapped[int] = mapped_column(Integer, default=0)  # >0 when a long section was split
+    text: Mapped[str] = mapped_column(Text, default="")
+    embed_text: Mapped[str] = mapped_column(Text, default="")
+    token_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    season: Mapped[int | None] = mapped_column(Integer)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    decision_id: Mapped[int | None] = mapped_column(ForeignKey("decisions.id", ondelete="CASCADE"))
 
 
 class IngestRun(Base):

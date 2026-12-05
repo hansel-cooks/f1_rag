@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import log
 from app.db.models import (
     Article,
+    Chunk,
     Decision,
     Document,
     EvidenceSpan,
@@ -203,6 +204,7 @@ def ingest_regulations(db: Session, adapter: SourceAdapter, entries: list[Manife
                 db.execute(update(IncidentArticleLink)
                            .where(IncidentArticleLink.article_id.in_(old_ids))
                            .values(article_id=None, resolution_status="unresolved"))
+                db.execute(delete(Chunk).where(Chunk.article_id.in_(old_ids)))
                 db.execute(delete(EvidenceSpan).where(EvidenceSpan.record_type == "article",
                                                       EvidenceSpan.record_id.in_(old_ids)))
                 db.execute(delete(Article).where(Article.id.in_(old_ids)))

@@ -31,7 +31,17 @@ _Last updated: 2026-12-05 (Sprint 2 in progress)_
     before 30 Apr 2025, Issue 5 after), 50 `candidate_later` (Appendix L), 4 `not_ingested`
     (ISC Art. 12.2.1 i)), 0 unparsed, 0 not found.
   - Re-runs: regulations 6 unchanged, decisions 72 unchanged.
-- [ ] Chunking, embeddings + Qdrant dense retrieval.
+- [x] Chunking, embeddings and Qdrant dense retrieval (2026-12-05; 144 tests pass, ruff +
+  mypy clean). Evidence on PostgreSQL + Qdrant 1.12.4:
+  - `app.retrieval.cli build`: 1954 chunks (1738 article, 72 each decision fact / outcome /
+    reason), max 700 estimated tokens, 51 split parts; 758 distinct texts embedded with
+    BAAI/bge-m3 on CPU (28 min incl. model download) into `rc_chunks__baai-bge-m3`.
+  - Re-run: 1954 unchanged, 0 embedded (17 s). Migration 0004 round-tripped on PostgreSQL.
+  - `/api/v1/health` index: `ok`, 1954 vectors / 1954 chunks.
+  - Spot checks (not an evaluation): "Article 33.3" returns F1SR 33.3 first (exact-article
+    priority; identical wording in Issues 1-5 merged, newest issue shown); "more than one
+    change of direction" -> Appendix L IV.2(b) first; impeding / unsafe-rejoin queries return
+    matching 2025 decisions. Recall@5 / MRR are Sprint 3 work on a labelled query set.
 - [ ] Citation validation, `POST /ask`, minimal Next.js UI.
 
 Exit criterion: "validated records with original source links". Evidence (all commands run
@@ -79,6 +89,16 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 - Expand ingestion beyond the target categories and to 2024/2026 (spec: 200+ when available).
 
 ## Known issues and limitations
+- Dense search alone ranks some unrelated regulation text closely (e.g. "change of
+  direction" also returns car-count articles at ~0.5). BM25, reranking and a labelled
+  evaluation set are Sprint 3.
+- Embeddings need the optional `[embeddings]` extra (torch CPU + sentence-transformers) and
+  the BGE-M3 weights (~2.3 GB, Hugging Face cache). The Docker backend image does not include
+  them yet, so query embedding currently runs only from the local venv.
+- First model download: Hugging Face's Xet transfer failed here; `HF_HUB_DISABLE_XET=1`
+  worked. transformers also auto-downloaded a converted model.safetensors copy (2.27 GB,
+  unused); the embedder now sets `DISABLE_SAFETENSORS_CONVERSION=true`.
+- Token counts for chunk sizing are estimates (words + punctuation), not model tokens.
 - Regulation effective dates are unverified: fia.com lists publication dates only. Links are
   `candidate` (latest issue published on/before the decision), not confirmed applicability.
 - The only 2025 Appendix L on fia.com was published 10 Dec 2025, after nearly all 2025
@@ -120,7 +140,7 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 
 ## Next implementation steps (Sprint 2: Vertical slice)
 1. ~~Regulation acquisition, article parser, link resolution~~ done.
-2. Chunking by article/sub-article (regulations) and fact/outcome (decisions).
+2. ~~Chunking, embeddings, Qdrant dense retrieval~~ done.
 3. Embedding provider interface (BGE-M3) + Qdrant collection; dense retrieval.
 4. ~~LLM adapter~~ done; still to do: citation validation against evidence spans.
 5. `POST /api/v1/ask` and a minimal Next.js UI. Exit: one real sourced question answered
