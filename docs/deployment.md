@@ -4,8 +4,9 @@ Target, all on free plans: the page on **Vercel**, the API on **Render** (Docker
 data and vectors in **Neon** Postgres. Nothing paid is enabled. The server holds no LLM keys:
 users bring their own (`LLM_BYOK=required`), and questions are embedded in the browser.
 
-Status (2026-12-06): phases 1-3 done locally; phase 4 done (data in Neon). Phase 5 (Render,
-Vercel, end-to-end checks) needs the owner's accounts. Nothing is deployed.
+Status (2026-12-06): live. Page https://f1-rag.vercel.app, API
+https://racecontrol-api.onrender.com (Render Blueprint `race_Agent`, region Singapore), data in
+Neon (Singapore). Code: github.com/hansel-cooks/f1_rag, branch `main` (local branch `deploy`).
 
 ```
 browser ──(page, model runtime)──> Vercel   (Next.js static page, CSP, /ort/ runtime)
@@ -29,10 +30,14 @@ browser ──(page, model runtime)──> Vercel   (Next.js static page, CSP, /
   - `ADMIN_TOKEN` (optional): enables `GET /api/v1/llm/usage` with header `x-admin-token`.
 - Protection in the app (`app/api/protect.py`): per-IP limits (ask 6/min and 60/h, model
   list 10/min, others 120/min), all users together 60 asks/min, 64 KiB bodies, 4 concurrent
-  asks, security headers. Client IPs come from `X-Forwarded-For` with `TRUSTED_PROXY_HOPS=1`;
-  **verify on the live service** that the last entry is the real client before relying on it.
+  asks, security headers. The client IP comes from `CLIENT_IP_HEADER=cf-connecting-ip`:
+  Cloudflare sits in front of Render, sets that header and answers 403 to client-supplied
+  copies. Measured on the live service (2026-12-06): the last `X-Forwarded-For` entry is
+  client-controlled on Render (12 requests with different fake values were never limited), so
+  `TRUSTED_PROXY_HOPS=1` is only the fallback when the header is missing.
 - Free-plan behaviour: the service sleeps after 15 minutes idle; the first request then takes
-  about a minute.
+  about a minute. The first question after a start also loads the vector matrix (a few
+  seconds). Paid instances do not sleep; not enabled (owner approval needed).
 
 ## Page (Vercel)
 

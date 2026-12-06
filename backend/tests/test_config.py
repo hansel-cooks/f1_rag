@@ -39,6 +39,7 @@ def test_production_example_is_safe():
     assert env["QUERY_EMBEDDING"] == "client"
     assert env["EMBEDDING_PROVIDER"] == "none"
     assert env["TRUSTED_PROXY_HOPS"] == "1"
+    assert env["CLIENT_IP_HEADER"] == "cf-connecting-ip"
     # no secrets or connection strings in the committed example
     for key in ("DATABASE_URL", "ADMIN_TOKEN", "GEMINI_API_KEY", "GROQ_API_KEY", "ALLOWED_ORIGINS"):
         assert key not in env

@@ -103,6 +103,16 @@ def test_client_ip_and_window():
     scope = {"headers": [(b"x-forwarded-for", b"6.6.6.6, 1.2.3.4")], "client": ("10.0.0.1", 5)}
     assert client_ip(scope, 0) == "10.0.0.1"  # proxies not trusted: socket peer
     assert client_ip(scope, 1) == "1.2.3.4"  # the entry our proxy appended, not the spoofable one
+    cf = {"headers": [(b"x-forwarded-for", b"203.0.113.9"), (b"cf-connecting-ip", b"198.51.100.4")],
+          "client": ("10.0.0.1", 5)}
+    assert client_ip(cf, 1, "cf-connecting-ip") == "198.51.100.4"  # edge header wins over XFF
+    assert client_ip(cf, 1, "CF-Connecting-IP") == "198.51.100.4"
+    bad = {"headers": [(b"x-forwarded-for", b"1.2.3.4"), (b"cf-connecting-ip", b"not-an-ip")],
+           "client": ("10.0.0.1", 5)}
+    assert client_ip(bad, 1, "cf-connecting-ip") == "1.2.3.4"  # junk value: fall back
+    assert client_ip(bad, 0, "cf-connecting-ip") == "10.0.0.1"
+    assert client_ip({"headers": [(b"cf-connecting-ip", b"2001:db8::1")]}, 0,
+                     "cf-connecting-ip") == "2001:db8::1"
     w = SlidingWindow(2, 10)
     assert w.hit("a", 0) is None and w.hit("a", 1) is None and w.hit("a", 2) == 8
     assert w.hit("a", 10.5) is None  # the first event expired
