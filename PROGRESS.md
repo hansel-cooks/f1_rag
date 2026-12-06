@@ -152,6 +152,16 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
   - Tests: test_lexical.py (tokenizer, BM25 + filters, exact first, same filter semantics as
     dense, SQL-store index, gate). 223 pass. Deployed 2026-12-06 (0c49644); checked live: a
     question where the modes disagree ranks F1SR 45.1 first, as hybrid does (1.7 s).
+- [x] Fix (2026-12-06, owner report): an OpenRouter answer came back "did not return a usable
+  answer (InvalidResponseError)". `llm_calls` on Neon showed the cause: the page had
+  preselected the alphabetically first model, aion-labs/aion-2.0, which is paid and supports
+  only JSON mode (not a schema, not max_completion_tokens); OpenRouter answered 404 "No
+  endpoints found that can handle the requested parameters" (refused, so nothing billed).
+  Now: OpenRouter gets `max_tokens`, and on that 404 retries once in JSON mode with the schema
+  in the system prompt (answers still validated server-side); fenced JSON is accepted; free
+  models are listed first (schema-capable first) and the page never preselects a paid model;
+  paid models are labelled "(paid)"; the warning shows the provider's (scrubbed) reason.
+  233 tests pass. Not yet tried with a real OpenRouter key (owner).
 - [x] S3.2 Query understanding (2026-12-06). `app/ask/names.py`, `app/ask/terms.py`,
   `acronyms.json` (copy in frontend/lib, test keeps them equal), RapidFuzz 3.14.7 (pinned).
   - Events by name, venue or country (table `CIRCUITS`), accents ignored ("Sao Paulo").

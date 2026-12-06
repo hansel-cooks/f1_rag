@@ -49,7 +49,7 @@ export function ModelPanel({ llm }: { llm: Llm }) {
               {conn.models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
-                  {m.free ? " (free)" : ""}
+                  {m.free === true ? " (free)" : m.free === false ? " (paid)" : ""}
                 </option>
               ))}
             </select>

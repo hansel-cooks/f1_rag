@@ -7,9 +7,14 @@ OpenAI: POST https://api.openai.com/v1/chat/completions, `Authorization: Bearer 
 `response_format: {"type": "json_schema", "json_schema": {"name", "strict", "schema"}}`.
 `temperature` is not sent: reasoning models accept only the default.
 
-OpenRouter: POST https://openrouter.ai/api/v1/chat/completions with the same body, plus
-`provider.require_parameters = true` so the request is routed only to upstream providers that
-honour `response_format`.
+OpenRouter: POST https://openrouter.ai/api/v1/chat/completions with the same body (but
+`max_tokens`, the name every OpenRouter model accepts), plus `provider.require_parameters =
+true` so the request is routed only to upstream providers that honour it. Many models support
+only JSON mode (`response_format: {"type": "json_object"}`), not a JSON schema; OpenRouter then
+answers 404 "No endpoints found that can handle the requested parameters". The request is
+retried once in JSON mode with the schema written into the system prompt. Either way the
+answer is validated on our side (ask/service.validate_answer), so a looser format cannot let
+an unchecked claim through.
 """
 
 from __future__ import annotations
@@ -32,6 +37,22 @@ from app.llm.base import (
     TokenUsage,
 )
 from app.llm.groq import _seconds, strict_compatible
+
+
+def parse_json(text: str) -> Any:
+    """JSON from model output; tolerates a ```json fence or text around one object."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    t = text.strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else ""
+        t = t.rsplit("```", 1)[0]
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("no JSON object in the output")
+    return json.loads(t[start:end + 1])
 
 
 class OpenAICompatProvider:
@@ -112,7 +133,7 @@ class OpenAICompatProvider:
             if finish == "length":
                 raise InvalidResponseError(f"{self.label} output truncated (length)", self.name)
             try:
-                data = json.loads(text)
+                data = parse_json(text)
             except ValueError as e:
                 raise InvalidResponseError(f"{self.label} did not return valid JSON",
                                            self.name) from e
@@ -135,8 +156,33 @@ class OpenRouterProvider(OpenAICompatProvider):
     def extra_headers(self) -> dict[str, str]:
         return {"x-title": "RaceControl AI"}  # app attribution only; no user data
 
+    json_mode = False  # set after a 404 for the schema form: use JSON mode instead
+
     def _body(self, req: LLMRequest) -> dict[str, Any]:
         body = super()._body(req)
+        body["max_tokens"] = body.pop("max_completion_tokens")
         if req.json_schema is not None:
             body["provider"] = {"require_parameters": True}
+            if self.json_mode:
+                body["response_format"] = {"type": "json_object"}
+                body["messages"][0]["content"] = (
+                    f"{req.system}\nReply with one JSON object, and nothing else, that matches "
+                    f"this JSON Schema:\n{json.dumps(req.json_schema)}")
         return body
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        try:
+            return super().generate(request)
+        except InvalidResponseError as e:
+            unsupported = "(404)" in str(e) and "No endpoints found" in str(e)
+            if not unsupported or self.json_mode or request.json_schema is None:
+                raise
+            self.json_mode = True
+        try:
+            return super().generate(request)
+        except InvalidResponseError as e:
+            if "(404)" in str(e) and "No endpoints found" in str(e):
+                raise InvalidResponseError(
+                    "No provider of this model on OpenRouter accepts the answer format "
+                    "(structured JSON); choose another model", self.name) from e
+            raise
