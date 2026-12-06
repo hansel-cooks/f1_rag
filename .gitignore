@@ -9,6 +9,7 @@ __pycache__/
 data/raw/
 data/processed/
 data/cache/
+data/backups/
 *.db
 *.sqlite
 *.egg-info/
