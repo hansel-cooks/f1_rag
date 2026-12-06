@@ -80,17 +80,22 @@ def query_article_paths(query: str) -> list[str]:
 
 
 class DenseRetriever:
-    def __init__(self, db: Session, embedder: Embedder, store: VectorStore) -> None:
+    def __init__(self, db: Session, embedder: Embedder | None, store: VectorStore) -> None:
         self.db = db
         self.embedder = embedder
         self.store = store
 
     def search(self, query: str, k: int = 8, flt: SearchFilter | None = None,
-               candidates: int = 30) -> list[Hit]:
+               candidates: int = 30, vector: list[float] | None = None) -> list[Hit]:
+        """``vector``: a query embedding computed elsewhere (the browser); otherwise the
+        server-side embedder embeds ``query``. Exact article matching always uses the text."""
         flt = flt or SearchFilter()
         ranked: list[tuple[int, float, str]] = [(cid, 1.0, "exact_article")
                                                 for cid in self._exact(query, flt)]
-        vector = self.embedder.embed([query])[0]
+        if vector is None:
+            if self.embedder is None:
+                raise ValueError("no query vector and no server-side embedder")
+            vector = self.embedder.embed_query(query)
         for p in self.store.search(vector, candidates, flt):
             ranked.append((p.id, p.score, "dense"))
         seen: set[int] = set()

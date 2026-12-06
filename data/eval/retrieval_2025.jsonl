@@ -1,0 +1,54 @@
+{"id": "a01", "kind": "article", "query": "What is the speed limit in the pit lane?", "expected": ["F1SR:34.7", "ISC:AppL.IV.5(c)"]}
+{"id": "a02", "kind": "article", "query": "When may a driver rejoin the track after going off?", "expected": ["F1SR:33.3", "ISC:AppL.IV.2(c)"]}
+{"id": "a03", "kind": "article", "query": "Are drivers allowed to overtake while the virtual safety car is deployed?", "expected": ["F1SR:56.6"]}
+{"id": "a04", "kind": "article", "query": "Can a car enter the pits during a virtual safety car period?", "expected": ["F1SR:56.4"]}
+{"id": "a05", "kind": "article", "query": "How fast must drivers go under the virtual safety car?", "expected": ["F1SR:56.5"]}
+{"id": "a06", "kind": "article", "query": "Is more than one change of direction allowed when defending a position?", "expected": ["ISC:AppL.IV.2(b)"]}
+{"id": "a07", "kind": "article", "query": "What happens when the race is suspended with red flags?", "expected": ["F1SR:57.1", "F1SR:57.2"]}
+{"id": "a08", "kind": "article", "query": "What penalties can the stewards impose on a driver involved in an incident?", "expected": ["F1SR:54.3"]}
+{"id": "a09", "kind": "article", "query": "When are penalty points given to a driver's licence?", "expected": ["F1SR:4.2"]}
+{"id": "a10", "kind": "article", "query": "Can drivers do practice starts during the formation lap?", "expected": ["F1SR:44.8", "F1SR:43.9"]}
+{"id": "a11", "kind": "article", "query": "What happens if a car stalls on the starting grid after the formation lap has begun?", "expected": ["F1SR:44.11", "F1SR:44.12", "F1SR:43.12", "F1SR:43.13"]}
+{"id": "a12", "kind": "article", "query": "Can a team change the car's suspension set-up while it is held in parc ferme?", "expected": ["F1SR:40.9"]}
+{"id": "a13", "kind": "article", "query": "Is overtaking allowed behind the safety car?", "expected": ["F1SR:55.8"]}
+{"id": "a14", "kind": "article", "query": "When can lapped cars overtake during a safety car period?", "expected": ["F1SR:55.14"]}
+{"id": "a15", "kind": "article", "query": "What message is sent when the safety car is coming in at the end of the lap?", "expected": ["F1SR:55.15"]}
+{"id": "a16", "kind": "article", "query": "When is a car judged to have left the track, and are kerbs part of the track?", "expected": ["F1SR:33.3", "ISC:AppL.IV.2(c)"]}
+{"id": "a17", "kind": "article", "query": "What must a driver do when caught by a car that is about to lap him?", "expected": ["ISC:AppL.IV.2(a)"]}
+{"id": "a18", "kind": "article", "query": "When may a driver leave the pit lane during the race?", "expected": ["F1SR:53.1"]}
+{"id": "a19", "kind": "article", "query": "What happens if the start is delayed before the formation lap begins?", "expected": ["F1SR:46.1"]}
+{"id": "a20", "kind": "article", "query": "What happens if the start is aborted after the formation lap has started?", "expected": ["F1SR:47.1"]}
+{"id": "a21", "kind": "article", "query": "Can the race start behind the safety car if the track is too wet?", "expected": ["F1SR:49.1"]}
+{"id": "a22", "kind": "article", "query": "Which part of the track is called the pit entry road?", "expected": ["ISC:AppL.IV.4(a)"]}
+{"id": "a23", "kind": "article", "query": "Can the pit entry be closed during the race for safety reasons?", "expected": ["F1SR:34.15"]}
+{"id": "a24", "kind": "article", "query": "Where must cars go after the chequered flag?", "expected": ["F1SR:59.3"]}
+{"id": "a25", "kind": "article", "query": "Is it allowed to drive unnecessarily slowly while the safety car is out?", "expected": ["F1SR:55.5"]}
+{"id": "a26", "kind": "article", "query": "What happens when the virtual safety car period ends?", "expected": ["F1SR:56.7"]}
+{"id": "a27", "kind": "article", "query": "When is the virtual safety car used instead of the safety car?", "expected": ["F1SR:56.1"]}
+{"id": "a28", "kind": "article", "query": "Can the stewards delete lap times for a driving infringement in qualifying?", "expected": ["F1SR:37.4"]}
+{"id": "a29", "kind": "article", "query": "Is it against the rules to impede another driver in qualifying?", "expected": ["F1SR:37.5"]}
+{"id": "a30", "kind": "article", "query": "What happens to a driver who causes a collision?", "expected": ["ISC:AppL.IV.2(d)"]}
+{"id": "d01", "kind": "decision", "query": "Why did Lewis Hamilton get a grid penalty for impeding Max Verstappen in Monaco qualifying?", "expected": [48]}
+{"id": "d02", "kind": "decision", "query": "Carlos Sainz went off at Turn 5 in Las Vegas qualifying and rejoined in front of Lance Stroll", "expected": [37]}
+{"id": "d03", "kind": "decision", "query": "Bearman penalised for leaving the track while defending against Antonelli in the Austin sprint", "expected": [71]}
+{"id": "d04", "kind": "decision", "query": "Did Lando Norris gain an advantage by overtaking Tsunoda off track in Abu Dhabi?", "expected": [4]}
+{"id": "d05", "kind": "decision", "query": "Tsunoda impeded Norris in practice at Abu Dhabi", "expected": [1]}
+{"id": "d06", "kind": "decision", "query": "Collision between Norris and Piastri at the Canadian Grand Prix", "expected": [23]}
+{"id": "d07", "kind": "decision", "query": "Verstappen and Russell collision in Spain, what was the penalty?", "expected": [60]}
+{"id": "d08", "kind": "decision", "query": "Antonelli crashed into Verstappen in the Austrian Grand Prix", "expected": [10]}
+{"id": "d09", "kind": "decision", "query": "Hamilton left the track and gained a lasting advantage in Mexico", "expected": [41]}
+{"id": "d10", "kind": "decision", "query": "Who forced Piastri off the track in Austria?", "expected": [9]}
+{"id": "d11", "kind": "decision", "query": "Sainz impeded Hamilton in Japanese Grand Prix qualifying", "expected": [36]}
+{"id": "d12", "kind": "decision", "query": "Hulkenberg and Gasly touched wheels at the exit of turn 5 in Abu Dhabi", "expected": [2, 3]}
+{"id": "d13", "kind": "decision", "query": "Doohan forced another driver off the track in China", "expected": [25]}
+{"id": "d14", "kind": "decision", "query": "Bortoleto collided with Stroll in Las Vegas", "expected": [39]}
+{"id": "d15", "kind": "decision", "query": "Piastri collided with Antonelli at turn 1 in Brazil", "expected": [69]}
+{"id": "d16", "kind": "decision", "query": "Ocon forced Stroll off the track on the approach to turn 4 at Monza", "expected": [34]}
+{"id": "d17", "kind": "decision", "query": "Albon caused a collision with Colapinto in Baku", "expected": [12]}
+{"id": "d18", "kind": "decision", "query": "Hamilton and Sainz collided at turn 17 in Miami", "expected": [45, 46]}
+{"id": "d19", "kind": "decision", "query": "Leclerc and Verstappen collision on the start/finish straight in Spain", "expected": [64, 65]}
+{"id": "d20", "kind": "decision", "query": "Russell left the track and gained an advantage in the Monaco race", "expected": [49]}
+{"id": "d21", "kind": "decision", "query": "Hamilton penalised for leaving the track multiple times in Singapore", "expected": [57]}
+{"id": "d22", "kind": "decision", "query": "Lawson collided with Hulkenberg at turn 1 in Bahrain", "expected": [15]}
+{"id": "d23", "kind": "decision", "query": "A driver rejoined the track unsafely in front of an approaching car during qualifying", "expected": [37]}
+{"id": "d24", "kind": "decision", "query": "Driver dropped three grid places for blocking a rival in Monaco qualifying", "expected": [47, 48]}

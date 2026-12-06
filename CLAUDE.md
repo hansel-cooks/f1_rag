@@ -5,6 +5,7 @@
 - Update both after every significant milestone and before ending a session. Keep them
   concise and consistent with the actual code.
 - Never mark a task complete unless its acceptance criteria were tested successfully.
+- Open bugs and deferred fixes live in PROGRESS.md under "Fix list"; check it before new work.
 - The implementation contract is the "RaceControl AI Phase 1" specification (v1.0,
   5 Dec 2026). Work sprint by sprint; start a sprint only after the previous gate passes.
 
@@ -28,7 +29,8 @@ fake provider, Next.js + TypeScript + Tailwind, and Playwright.
 backend/app/{api,core,schemas,db,ingestion,llm,retrieval,ask}  # steward/ comes later
 backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces
 backend/tests/                                # offline; synthetic fixtures only
-data/manifests/   (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
+frontend/app/page.tsx, frontend/lib/{api.ts,useEmbedder.ts,embed.worker.ts,embedding.json}  # Next.js 16 UI
+data/manifests/ data/eval/ (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
 docs/architecture.md  docs/source_registry.md
 ```
@@ -66,6 +68,14 @@ Do not create empty placeholder modules for later sprints.
    output does not. All providers down → 503 `llm_unavailable` with Retry-After.
    `LLM_ALLOW_PAID=false` refuses non-free Gemini models and zero (unlimited) caps; Groq
    `service_tier` is never sent. Gemini key goes in the `x-goog-api-key` header, not the URL.
+   BYOK (`app/llm/byok.py`, `LLM_BYOK=off|optional|required`; production `required`): users
+   send provider/model/key with each /ask (Gemini, Groq, OpenAI, Anthropic, OpenRouter; fixed
+   endpoints, no base-URL parameter). A provider client is built per request and closed;
+   keys are SecretStr, never stored, logged or echoed, and error text is scrubbed. Rows are
+   `llm_calls.provider='user:<id>'` (no caps/cooldowns). No fallback to server keys: no key
+   or a failing provider -> evidence_only. `POST /llm/models` checks a key via the provider's
+   model list (no tokens). The page keeps the key in tab memory only, 30 min idle expiry.
+   No LiteLLM (owner decision 2026-12-06: two PyPI supply-chain compromises in 2026, heavy deps).
 8. Regulations (`regparser.py`, `regulations.py`, `REG_PARSER_VERSION`): F1SR issues and the
    Appendix L edition (Chapter IV only, English = right half of each page). Issues are
    `effective_date_status='unverified'` (fia.com gives publication dates only). Links pick
@@ -79,6 +89,15 @@ Do not create empty placeholder modules for later sprints.
    citations always come from SQL). Builds are offline and idempotent (re-embed only changed
    text). Exact article references outrank dense hits; identical wording across issues is
    merged to the newest issue. Synthetic chunks excluded unless asked.
+   Production index: bge-small-en-v1.5 (384 d, CLS, query prefix), queries embedded in the
+   browser (`frontend/lib/embed.worker.ts`, settings in `frontend/lib/embedding.json`, which
+   must match `backend/.env.production.example`; a test checks). Client vectors are untrusted
+   (`retrieval/query_vector.py`). `QUERY_EMBEDDING=client|server|either`; the BGE-M3
+   collection stays for rollback. Eval: `retrieval.cli eval` on `data/eval/retrieval_2025.jsonl`.
+   /ask takes 5 article + 4 decision hits; the dense score floor is model-specific
+   (`DENSE_MIN_SCORE`: 0.64 for bge-small, default 0.5 for BGE-M3).
+   Production vectors go in pgvector on Neon (owner decision 2026-12-06, no Qdrant Cloud);
+   local Qdrant stays for development and rollback.
 10. /ask (`app/ask/`): deterministic router -> evidence E1..En (fenced, untrusted) -> JSON
    claims -> server-side citation validation (ids exist, each claim cited, numbers present
    in cited text) -> one retry -> evidence_only. Never return a citation that was not
@@ -125,9 +144,13 @@ logos or imply affiliation.
 ..\.venv\Scripts\python -m app.ingestion.cli verify          # re-check records against stored PDFs
 ..\.venv\Scripts\python -m app.ingestion.cli llm status|usage|ping   # ping sends one real request
 ..\.venv\Scripts\python -m app.retrieval.cli build|status|search "query" [--kind article|decision]
+..\.venv\Scripts\python -m app.retrieval.cli eval [--vectors browser_vectors.json]   # recall@k / MRR
 ..\.venv\Scripts\uvicorn app.api.main:app --reload        # docs at /docs
 ..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
-docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (tested 2026-12-05)
+docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (image predates /ask)
+# frontend/: npm run dev (NEXT_PUBLIC_API_BASE, default http://localhost:8000); npm run build; npx tsc --noEmit
+# .claude/launch.json: api-local (venv API on :8001 in production embedding mode: no server
+#   embedder, bge-small, QUERY_EMBEDDING=client) + web (:3000 -> :8001; ?cpu=1 forces WASM)
 ```
 
 ## Environment

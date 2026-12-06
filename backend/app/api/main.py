@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.errors import ApiError
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log, request_id_var
@@ -52,6 +53,11 @@ def create_app() -> FastAPI:
             status=response.status_code, ms=round((time.perf_counter() - start) * 1000, 1),
             request_id=rid[:64])
         return response
+
+    @app.exception_handler(ApiError)
+    async def api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status, content={
+            "code": exc.code, "message": exc.message, "trace_id": request_id_var.get()})
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
