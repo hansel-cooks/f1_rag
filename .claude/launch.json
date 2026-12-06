@@ -1,0 +1,25 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api-local",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "$env:HF_HUB_OFFLINE='1'; $env:EMBEDDING_PROVIDER='none'; $env:EMBEDDING_MODEL='BAAI/bge-small-en-v1.5'; $env:EMBEDDING_DIM='384'; $env:QUERY_EMBEDDING='client'; $env:DENSE_MIN_SCORE='0.64'; $env:LLM_BYOK='required'; $env:EMBEDDING_QUERY_PREFIX='Represent this sentence for searching relevant passages: '; Set-Location C:/coding/rag/backend; ../.venv/Scripts/uvicorn.exe app.api.main:app --port 8001"
+      ],
+      "port": 8001
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "$env:NEXT_TELEMETRY_DISABLED='1'; $env:NEXT_PUBLIC_API_BASE='http://localhost:8001'; Set-Location C:/coding/rag/frontend; npm run dev"
+      ],
+      "port": 3000
+    }
+  ]
+}

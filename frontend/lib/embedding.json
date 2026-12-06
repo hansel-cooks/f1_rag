@@ -1,0 +1,11 @@
+{
+  "indexModel": "BAAI/bge-small-en-v1.5",
+  "browserModel": "Xenova/bge-small-en-v1.5",
+  "revision": "ea104dacec62c0de699686887e3f920caeb4f3e3",
+  "dims": 384,
+  "pooling": "cls",
+  "normalize": true,
+  "queryPrefix": "Represent this sentence for searching relevant passages: ",
+  "wasmDtype": "q8",
+  "webgpuDtype": "fp16"
+}

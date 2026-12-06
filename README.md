@@ -18,6 +18,10 @@ answers questions with verifiable citations.
   field, plus validation, a quarantine for bad records, and idempotent persistence.
 - A review CLI and a read-only API: `/api/v1/health`, `/incidents`, `/incidents/{id}`,
   `/coverage`. OpenAPI docs are at `/docs`.
+- `POST /api/v1/ask`: answers from regulations and decisions with server-validated citations
+  (falls back to sources only), and a Next.js page in `frontend/`.
+- Question embeddings computed in the browser (see "Search model" below), so the
+  production API needs no PyTorch.
 
 ## Setup (local, no Docker)
 
@@ -72,6 +76,53 @@ advantage, unsafe rejoin, impeding (including no-further-action outcomes). Raw P
 `GET /api/v1/incidents?season=2025&category=collision&outcome=no_further_action`.
 Synthetic fixtures are excluded unless `include_synthetic=true`, and superseded or rejected
 records are excluded unless `include_inactive=true`.
+
+## Your own LLM key (BYOK)
+
+The page has a "Model provider" panel: choose Google Gemini, Groq, OpenAI (GPT), Anthropic
+(Claude) or OpenRouter, paste your API key and press Connect. The server checks the key by
+fetching the provider's model list (no tokens used) and shows the models that can return
+structured answers. The key then goes with each question to this server, which passes it to
+that provider's fixed endpoint and discards it: it is not stored, logged or put in a URL,
+and the page keeps it only in the tab's memory (gone on reload, Disconnect, or after 30
+minutes without a question). You are responsible for usage and charges on your provider
+account; on Gemini's free tier Google may use prompts to improve its products.
+
+`LLM_BYOK` controls this: `off` (server keys only), `optional` (default for local work: a user
+key if sent, otherwise the server's configured providers) or `required` (production: user
+keys only, never the server's; without a key `/ask` returns the matching sources only).
+The adapters are plain httpx (`app/llm/openai_compat.py`, `anthropic.py`, `gemini.py`,
+`groq.py`); LiteLLM is deliberately not used.
+
+## Search model (browser embeddings)
+
+The index model is `BAAI/bge-small-en-v1.5` (384 dims, CLS pooling, normalised, query prefix
+"Represent this sentence for searching relevant passages: "). The page runs the same model
+with Transformers.js in a Web Worker (`frontend/lib/embed.worker.ts`): WebGPU with fp16
+weights when available, otherwise WebAssembly on the CPU with q8 weights (about 34 MB,
+downloaded once from Hugging Face at a pinned revision and cached by the browser). Add
+`?cpu=1` to the page URL to force the CPU path. The settings live in
+`frontend/lib/embedding.json`; a test checks they match `backend/.env.production.example`.
+
+`/ask` takes `query_embedding: {model, vector}` and treats it as untrusted: the model id must
+match the index, and the vector must have the index dimension, finite values and unit length
+(`app/retrieval/query_vector.py`). `QUERY_EMBEDDING=client|server|either` selects the mode;
+production uses `client` with `EMBEDDING_PROVIDER=none`. The BGE-M3 collection is kept for
+rollback (set `EMBEDDING_MODEL=BAAI/bge-m3`, `QUERY_EMBEDDING=server`).
+
+Retrieval quality on 54 labelled questions (`data/eval/retrieval_2025.jsonl`,
+`python -m app.retrieval.cli eval`):
+
+| Model | recall@1 | recall@4 | recall@5 | MRR@10 | articles recall@4 |
+|---|---|---|---|---|---|
+| BGE-M3 (server) | 0.870 | 0.981 | 0.981 | 0.924 | 0.967 |
+| bge-small (server / browser fp16) | 0.815 | 0.926 | 0.944 | 0.868 | 0.867 |
+| bge-small (browser q8, CPU) | | 0.907 | 0.944 | 0.862 | 0.833 |
+
+Decisions score 1.0 at recall@4 for every model; the loss is in article ranking, so `/ask`
+takes 5 articles (recall@5 0.9) and 4 decisions. Cosine scores are model-specific: set
+`DENSE_MIN_SCORE=0.64` for bge-small (every labelled correct hit scores at least 0.666;
+off-topic probes at most 0.63). Unset, the floor is 0.5, which suits BGE-M3.
 
 ## LLM providers
 

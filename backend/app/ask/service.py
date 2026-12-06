@@ -28,7 +28,17 @@ from sqlalchemy.orm import Session
 from app.ask.router import QuestionScope, analyse
 from app.core.logging import log
 from app.db.models import AskTrace
-from app.llm.base import AllProvidersUnavailableError, LLMError, LLMRequest, LLMResponse
+from app.llm.base import (
+    AllProvidersUnavailableError,
+    AuthError,
+    BlockedError,
+    LLMError,
+    LLMRequest,
+    LLMResponse,
+    NotConfiguredError,
+    ProviderUnavailableError,
+    QuotaExhaustedError,
+)
 from app.retrieval.chunking import CHUNKER_VERSION
 from app.retrieval.embeddings import Embedder
 from app.retrieval.search import DECISION_KINDS, DenseRetriever, Hit
@@ -36,10 +46,13 @@ from app.retrieval.vectorstore import SearchFilter, VectorStore
 
 logger = logging.getLogger(__name__)
 
-ARTICLE_K = 4
+# 5 articles: bge-small ranks the right article lower than BGE-M3 (recall@4 0.867, @5 0.9 on
+# data/eval/retrieval_2025.jsonl); the owner chose k=5 on 2026-12-06.
+ARTICLE_K = 5
 DECISION_K = 4
-# Dense hits below this cosine score are not shown to the model. Set by inspection of BGE-M3
-# scores on the 2025 data (unrelated text scores ~0.4-0.5); NOT tuned on a labelled set yet.
+# Dense hits below this cosine score are not shown to the model. Scores are model-specific, so
+# deployments set DENSE_MIN_SCORE; this default fits BGE-M3 (unrelated text ~0.3-0.5).
+# bge-small: every labelled correct hit >= 0.666, off-topic probes <= 0.63 -> 0.64.
 MIN_DENSE_SCORE = 0.5
 NOTICE = ("Independent analysis of public FIA documents. Not an official FIA or stewards' "
           "position. Check the cited documents.")
@@ -111,6 +124,7 @@ class AskInput:
     driver_id: str | None = None
     kinds: list[str] | None = None  # "article" | "decision"
     include_synthetic: bool = False
+    query_vector: list[float] | None = None  # validated client embedding of the question
 
 
 @dataclass
@@ -140,12 +154,12 @@ def gather_evidence(retriever: DenseRetriever, inp: AskInput, scope: QuestionSco
     if "article" in want:
         hits += retriever.search(inp.question, k=ARTICLE_K, flt=SearchFilter(
             kinds=["article"], season=scope.season, include_synthetic=inp.include_synthetic,
-            available_before=cutoff))
+            available_before=cutoff), vector=inp.query_vector)
     if "decision" in want:
         hits += retriever.search(inp.question, k=DECISION_K, flt=SearchFilter(
             kinds=list(DECISION_KINDS), season=scope.season, event_id=scope.event_id,
             driver_id=scope.driver_id, include_synthetic=inp.include_synthetic,
-            available_before=cutoff))
+            available_before=cutoff), vector=inp.query_vector)
     kept = [h for h in hits if h.match == "exact_article" or h.score >= min_score]
     return [Evidence(f"E{i}", h) for i, h in enumerate(kept, start=1)]
 
@@ -227,11 +241,28 @@ def metadata_warnings(evidence: list[Evidence], scope: QuestionScope) -> list[st
 Generate = Callable[[LLMRequest], LLMResponse]
 
 
+def _llm_failure(e: LLMError) -> str:
+    if isinstance(e, AllProvidersUnavailableError):
+        return "The language model is unavailable (quota or outage)"
+    if isinstance(e, NotConfiguredError):
+        return "No language model is connected (connect a provider to get a written answer)"
+    if isinstance(e, AuthError):
+        return "The model provider rejected the API key"
+    if isinstance(e, QuotaExhaustedError):
+        return "The model provider reported a rate, quota or billing limit"
+    if isinstance(e, ProviderUnavailableError):
+        return "The model provider is unavailable or timed out"
+    if isinstance(e, BlockedError):
+        return "The model declined the request"
+    return f"The language model did not return a usable answer ({type(e).__name__})"
+
+
 class AskService:
     def __init__(self, db: Session, embedder: Embedder, store: VectorStore,
-                 generate: Generate, min_score: float = MIN_DENSE_SCORE) -> None:
+                 generate: Generate, min_score: float | None = None) -> None:
         self.db = db
-        self.min_score = min_score
+        # read at call time, so configuration and tests can change the floor
+        self.min_score = MIN_DENSE_SCORE if min_score is None else min_score
         self.retriever = DenseRetriever(db, embedder, store)
         self.generate = generate
         self.index_version = f"{CHUNKER_VERSION}/{embedder.name}"
@@ -273,11 +304,7 @@ class AskService:
             except LLMError as e:
                 res.mode = "evidence_only"
                 res.cited = res.evidence
-                if isinstance(e, AllProvidersUnavailableError):
-                    why = "The language model is unavailable (quota or outage)"
-                else:
-                    why = f"The language model did not return a usable answer ({type(e).__name__})"
-                res.warnings.append(f"{why}; showing the retrieved evidence only.")
+                res.warnings.append(f"{_llm_failure(e)}; showing the retrieved evidence only.")
                 if res.attempts == 0:
                     res.attempts = attempt
                 return

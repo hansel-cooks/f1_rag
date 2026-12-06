@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 
 class ErrorBody(BaseModel):
@@ -178,10 +178,63 @@ class AskFilters(BaseModel):
     include_synthetic: bool = False
 
 
+class QueryEmbedding(BaseModel):
+    """The question embedded in the browser (untrusted; checked before use)."""
+
+    model: str = Field(..., min_length=1, max_length=200,
+                       description="Index model id, e.g. BAAI/bge-small-en-v1.5")
+    vector: list[float] = Field(..., min_length=1, max_length=4096)
+
+
+LLMProviderId = Literal["gemini", "groq", "openai", "anthropic", "openrouter"]
+
+
+class LLMCredential(BaseModel):
+    """A user's own provider key, used for this request only: never stored or logged."""
+
+    provider: LLMProviderId
+    model: str = Field(..., min_length=1, max_length=120)
+    api_key: SecretStr = Field(..., min_length=8, max_length=400)
+
+
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000)
     as_of: date | None = Field(None, description="Only use material published on or before this date.")
     filters: AskFilters | None = None
+    query_embedding: QueryEmbedding | None = None
+    llm: LLMCredential | None = Field(
+        None, description="Your own LLM provider key for this request. Never stored or logged; "
+                          "you are responsible for usage and charges on your provider account.")
+
+
+class ModelsRequest(BaseModel):
+    provider: LLMProviderId
+    api_key: SecretStr = Field(..., min_length=8, max_length=400)
+
+
+class ModelOut(BaseModel):
+    id: str
+    label: str
+    free: bool | None = None
+
+
+class ProviderInfoOut(BaseModel):
+    id: str
+    label: str
+    host: str
+    default_model: str | None
+    data_note: str
+
+
+class ProvidersResponse(BaseModel):
+    byok: str
+    providers: list[ProviderInfoOut]
+    notice: str
+
+
+class ModelsResponse(BaseModel):
+    provider: ProviderInfoOut
+    models: list[ModelOut]
 
 
 class CitationOut(BaseModel):

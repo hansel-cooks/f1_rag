@@ -1,9 +1,68 @@
 # PROGRESS
 
-_Last updated: 2026-12-05 (Sprint 2 in progress)_
+_Last updated: 2026-12-06 (deployment in progress; Sprint 3 paused)_
 
-## Current sprint
-**Sprint 2, Vertical slice: in progress.** Sprint 1 passed its exit gate (details below).
+## Current focus: public deployment (owner request, 2026-12-06)
+Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
+Target: Vercel (page) + Render free (API) + Neon (Postgres + pgvector for the vectors), query
+embeddings computed in the browser (Transformers.js), LLM calls with the user's own key
+through LiteLLM. No paid services without the owner's approval; the owner's LLM keys are
+never used in production.
+
+Phases (each needs tests + doc updates before it is ticked):
+- [x] 1. Browser embeddings (2026-12-06). Evidence:
+  - Labelled set `data/eval/retrieval_2025.jsonl` (30 article + 24 decision questions) and
+    `retrieval.cli eval`. `rc_chunks__baai-bge-small-en-v1-5` built beside BGE-M3 (kept).
+  - BGE-M3 recall@5 0.981 / MRR 0.924; bge-small 0.944 / 0.868 (within the proposed 10%).
+    Article recall@4 drops 0.967 -> 0.867 (browser q8: 0.833); decisions 1.0 for all.
+  - Browser vectors vs Python: fp32/fp16 cosine 1.0000 and identical metrics; q8 min 0.9949.
+  - /ask accepts `query_embedding`, validated as untrusted (model, dims, finite, unit norm;
+    codes embedding_required / _model_mismatch / _invalid). `EMBEDDING_PROVIDER=none` needs no
+    torch. Page: Web Worker, WebGPU fp16 -> WASM q8 fallback, download progress, retry, `?cpu=1`.
+  - Browser pane, API in client mode with no server embedder: WebGPU desktop answered the
+    rejoin question citing F1SR 33.3; CPU path on a 375 px mobile viewport answered the
+    Tsunoda Qatar question citing its decision (facts / outcome / reason). Build bundles the
+    27 MB ORT wasm from our origin; model files come from huggingface.co.
+  - Owner accepted bge-small and ARTICLE_K=5 (2026-12-06). Score floor made a setting
+    (`DENSE_MIN_SCORE`, 0.64 for bge-small): bge-small scores run higher than BGE-M3, so 0.5
+    let off-topic text through ("football world cup" 0.63, "weather in Monaco" 0.66). All 54
+    labelled correct hits score >= 0.666. Checked in the page: a pizza question now returns
+    insufficient_evidence with 0 passages and no LLM call. 178 tests pass.
+- [x] 2. Bring-your-own-key LLMs (2026-12-06), own httpx adapters instead of LiteLLM (owner
+  decision: LiteLLM had PyPI supply-chain compromises in Mar and Oct 2026; 55 MB + boto3 etc.).
+  - Providers: Gemini, Groq, OpenAI, Anthropic (Messages API 2026-10-21, output_config.format),
+    OpenRouter (require_parameters). Fixed endpoints; model names validated (Gemini's goes in
+    the URL path). `POST /llm/models` checks a key via the free model list; `GET /llm/providers`.
+  - Per-request client, closed after; SecretStr; error text scrubbed of keys; usage rows
+    `user:<provider>` without caps/cooldowns; `LLM_BYOK=required` never builds the server
+    service and answers sources-only without a key; a failing user provider -> evidence_only.
+  - Tests (test_byok.py, 20): request shapes and error mapping per provider, endpoint
+    pinning, scrubbing, 16 concurrent requests each sending only their own key, no key in
+    logs / llm_calls / ask_traces / responses, required mode never touching server keys.
+    198 tests pass, ruff + mypy clean, next build ok.
+  - Browser pane (API with LLM_BYOK=required): panel renders; no key -> sources only with a
+    clear banner; a fake key sent to OpenAI came back "rejected"; the key appears nowhere in
+    the server log. Not yet tested with a real user key (needs the owner's test key, phase 5).
+- [ ] 3. Production hardening (rate limits, size limits, CORS, admin protection, slim image)
+  and a pgvector `VectorStore` (same interface as Qdrant; re-run the 54-question eval on it).
+- [ ] 4. Data and vectors to Neon (local backups first; counts verified).
+- [ ] 5. Deploy from GitHub, end-to-end tests, deployment and rollback docs.
+
+Open owner decisions: FIA terms of use for public excerpts (not found on fia.com yet).
+Decided 2026-12-06: pgvector on Neon instead of Qdrant Cloud (free Qdrant clusters are
+suspended after 1 week unused and deleted after 4; the 1954 x 384 vectors are ~3 MB, one
+fewer account). Local Qdrant stays for development and BGE-M3 rollback.
+
+Phase 3 notes: Next.js telemetry off in builds (NEXT_TELEMETRY_DISABLED); CSP must allow
+huggingface.co (model files) and wasm; FastAPI OpenTelemetry deprecation warning in tests.
+
+Free-tier facts checked 2026-12-06: Render free 512 MB / 0.1 CPU, sleeps after 15 min idle
+(~1 min wake); Neon free 1 GB per project (our DB is 18 MB), sleeps after 5 min; Qdrant Cloud
+free 1 GB RAM / 4 GB disk, suspended after 1 week unused and deleted after 4 weeks; Vercel
+Hobby $0, 100 GB transfer. bge-small-en-v1.5: 384 dims, 512 tokens, MIT; q8 ONNX 34 MB.
+
+## Sprint 2 (complete, local)
+**Sprint 2, Vertical slice: complete (local only).** Sprint 1 passed its exit gate (details below).
 
 ### Sprint 2 progress
 - [x] LLM adapter layer, tested offline (117 tests pass, ruff + mypy clean):
@@ -63,7 +122,20 @@ _Last updated: 2026-12-05 (Sprint 2 in progress)_
     evidence labels now name the cars) and then truncated by Gemini (MAX_TOKENS: thinking
     tokens share the output cap; `GEMINI_THINKING_LEVEL=low` now, ask cap 4096). Output
     tokens fell from 1034 to 200 after the change.
-- [ ] Minimal Next.js UI (question box, answer with validated citations, source links).
+- [x] Minimal web UI in `frontend/` (2026-12-05): Next.js 16.5 App Router, React 19.3,
+  TypeScript 7, Tailwind 4.3, self-hosted fonts (@fontsource Barlow Condensed + Source Sans 3,
+  no Google Fonts). One page: question box (season, published-on-or-before), claims with
+  citation buttons, cited/retrieved sources table, citation drawer (`<dialog>`: source,
+  section, issue, published, effective-date status, same-wording issues, pages, excerpt,
+  link to the fia.com PDF `#page=N`), warnings, notice, loading / idle / error states, and a
+  privacy notice about Gemini's free tier. Renders only citations the API returned; synthetic
+  records are labelled. Palette checked against formula1.com CSS (#E10600; #15151e is
+  `--f1rd-colour-surface-neutral-10`). `next build` and `tsc --noEmit` clean.
+  Tested in the browser pane against the local-venv API on :8001: the rejoin question gave 3
+  validated claims citing F1SR 33.3 p.41 and Appendix L IV.2(c) p.55 (106 s, including the
+  ~60-90 s first-request model load); drawer opens with focus on Close, Escape closes it and
+  returns focus; API stopped -> network_error message. No automated frontend tests yet
+  (Playwright is Sprint 3+).
 
 Exit criterion: "validated records with original source links". Evidence (all commands run
 on 2026-12-05):
@@ -109,7 +181,48 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
   validated automatically but not yet approved by a person.
 - Expand ingestion beyond the target categories and to 2024/2026 (spec: 200+ when available).
 
+## Fix list (found while testing the UI, 2026-12-05; not started)
+Deferred by the owner ("not now"). Each needs a test before it is ticked.
+
+/ask answer quality
+- [ ] **False-premise questions get a bare "not enough evidence".** Example: "what's the max
+  speed of driving virtual safety car". Retrieval found F1SR 56.1/56.3/56.5/56.6 (scores
+  0.55-0.59), but the rules set no km/h limit (56.5: stay above a minimum time set by the FIA
+  ECU), so Gemini returned `insufficient_evidence`. Fix: SYSTEM_PROMPT rule 6 in
+  `app/ask/service.py` should allow answering from what the evidence does say when the
+  question assumes something the evidence does not state, and say what is absent.
+- [ ] **Model-reported `insufficient_evidence` hides everything.** `_generate` leaves `cited`
+  empty, so no sources are returned, and the UI shows `missing_information` only under claims.
+  Fix: return the retrieved evidence as uncited "retrieved sources" in that case and show the
+  model's missing-information note in the "Not enough evidence" banner (`frontend/app/page.tsx`).
+
+Question routing (`app/ask/router.py`)
+- [ ] **Misspelled event names are not matched** ("signapore grand prix" -> no event filter).
+  Fix: fuzzy match against DB event names (only when one event is clearly closest).
+- [ ] **First names are not matched** ("Lando and Oscar" -> no driver filter; only full names
+  and unique surnames work). Fix: unique first names / aliases from `driver_aliases`, never
+  guessed when ambiguous.
+
+User messages
+- [ ] **"Not enough evidence" does not say why.** It should state the indexed coverage (2025
+  season only) and that the stewards may not have issued any decision about the incident.
+  Examples: "2024 Abu Dhabi GP controversy" (2024 not ingested; router filtered to season
+  2024, 0 hits, no model call); "Lando and Oscar contact in Singapore" (the FIA's 61
+  Singapore 2025 documents include no summons or decision about it).
+
+Scope and deployment (owner decisions)
+- [ ] Other seasons (2024, 2021) are not ingested; Phase 1 spec is 2025 only. Media
+  "controversy" is out of scope by design (FIA documents only).
+- [ ] Before public hosting: per-visitor rate limiting, production `ALLOWED_ORIGINS`, HTTPS,
+  rebuild the Docker image with the embeddings extra and BGE-M3 (current image predates /ask),
+  host with >= 4 GB RAM, protect admin endpoints.
+- [ ] Preload BGE-M3 at API startup so the first question does not wait 60-90 s.
+
 ## Known issues and limitations
+- Runs on localhost only; nothing is deployed. Public hosting needs a decision (host, cost,
+  rate limiting, LLM quota protection, Gemini free-tier privacy) before anything is exposed.
+- The Docker backend image is stale (built before /ask, returns 404 there) and has no
+  embedding model; use the local venv API (`.claude/launch.json` "api-local", port 8001).
 - /ask latency is high: ~30 s per Gemini call even with low thinking, plus ~15 s to load
   BGE-M3 on the first query in a process. Not yet measured systematically.
 - The dense relevance floor (0.5) and the 4+4 evidence split are set by inspection, not
@@ -171,7 +284,6 @@ FIA listing title) and Saudi Arabia Doc 20 (PDF has no Session line; session lef
 ## Next implementation steps (Sprint 2: Vertical slice)
 1. ~~Regulation acquisition, article parser, link resolution~~ done.
 2. ~~Chunking, embeddings, Qdrant dense retrieval~~ done.
-3. Embedding provider interface (BGE-M3) + Qdrant collection; dense retrieval.
-4. ~~LLM adapter~~ done; still to do: citation validation against evidence spans.
-5. `POST /api/v1/ask` and a minimal Next.js UI. Exit: one real sourced question answered
-   end to end.
+3. ~~LLM adapter, citation validation, `POST /api/v1/ask`~~ done.
+4. ~~Minimal Next.js UI~~ done. Sprint 2 exit criterion met.
+5. Next: decide deployment; then Sprint 3 (BM25 + reranking, evaluation set, Playwright).

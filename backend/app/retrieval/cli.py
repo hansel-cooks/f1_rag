@@ -4,6 +4,7 @@
     python -m app.retrieval.cli build --chunks-only
     python -m app.retrieval.cli status
     python -m app.retrieval.cli search "unsafe rejoin after leaving the track" --kind decision
+    python -m app.retrieval.cli eval [--set ../data/eval/retrieval_2025.jsonl] [--vectors q.json]
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 import time
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import func, select
 
@@ -79,6 +81,30 @@ def cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    from app.retrieval.evaluate import EvalItem, evaluate, load_items
+
+    items = load_items(Path(args.set))
+    vectors: dict[str, list[float]] = {}
+    if args.vectors:
+        vectors = json.loads(Path(args.vectors).read_text(encoding="utf-8"))
+        missing = [it.id for it in items if it.id not in vectors]
+        if missing:
+            raise SystemExit(f"vectors file has no entry for: {missing[:5]}")
+
+    def vector_for(it: EvalItem) -> list[float] | None:
+        return vectors.get(it.id) if vectors else None
+
+    store = _store()
+    with get_sessionmaker()() as db:
+        embedder = None if vectors else get_embedder()
+        result = evaluate(db, DenseRetriever(db, embedder, store), items, vector_for)
+    result = {"collection": store.collection, "query_vectors": args.vectors or "server embedder",
+              "query_prefix": get_settings().embedding_query_prefix, **result}
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="racecontrol-index")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -95,6 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--k", type=int, default=8)
     s.add_argument("--include-synthetic", action="store_true")
     s.set_defaults(func=cmd_search)
+    ev = sub.add_parser("eval", help="recall@k / MRR on a labelled question set")
+    ev.add_argument("--set", default=str(get_settings().data_dir / "eval" / "retrieval_2025.jsonl"))
+    ev.add_argument("--vectors", help="JSON {item id: query vector}, e.g. from the browser model")
+    ev.set_defaults(func=cmd_eval)
     return p
 
 

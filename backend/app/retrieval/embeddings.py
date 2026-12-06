@@ -28,6 +28,8 @@ class Embedder(Protocol):
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
+    def embed_query(self, text: str) -> list[float]: ...
+
 
 class EmbedderUnavailableError(RuntimeError):
     """The embedding model cannot be loaded (package or weights missing)."""
@@ -58,11 +60,17 @@ class HashEmbedder:
             out.append([x / n for x in v])
         return out
 
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed([text])[0]
+
 
 class SentenceTransformerEmbedder:
     def __init__(self, model_name: str, device: str = "cpu", batch_size: int = 16,
-                 max_seq_length: int = 1024) -> None:
+                 max_seq_length: int = 1024, query_prefix: str = "") -> None:
         self.name = model_name
+        # Retrieval instruction some models expect on queries only (bge-*-v1.5); documents
+        # are embedded without it. The browser must apply exactly the same prefix.
+        self.query_prefix = query_prefix
         self.device = device
         self.batch_size = batch_size
         self.max_seq_length = max_seq_length
@@ -83,7 +91,9 @@ class SentenceTransformerEmbedder:
                         "sentence-transformers is not installed (pip install -e .[embeddings])"
                     ) from e
                 model = SentenceTransformer(self.name, device=self.device)
-                model.max_seq_length = self.max_seq_length
+                # Never ask for more tokens than the model supports (bge-small: 512); longer
+                # input is truncated, as in the browser.
+                model.max_seq_length = min(self.max_seq_length, model.max_seq_length or self.max_seq_length)
                 self._model = model
         return self._model
 
@@ -98,13 +108,40 @@ class SentenceTransformerEmbedder:
                                    convert_to_numpy=True, show_progress_bar=False)
         return [v.tolist() for v in vecs]
 
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed([self.query_prefix + text])[0]
+
+
+class NullEmbedder:
+    """No server-side model (production: browsers embed questions). Documents are indexed
+    offline with the real model; any attempt to embed here is a configuration error."""
+
+    def __init__(self, model_name: str, dim: int) -> None:
+        self.name = model_name
+        self._dim = dim
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        raise EmbedderUnavailableError(
+            "server-side embedding is disabled (EMBEDDING_PROVIDER=none); "
+            "the client must send query_embedding")
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed([text])[0]
+
 
 def build_embedder(settings: Settings) -> Embedder:
     if settings.embedding_provider == "fake":
         return HashEmbedder()
+    if settings.embedding_provider == "none":
+        return NullEmbedder(settings.embedding_model, settings.embedding_dim)
     if settings.embedding_provider == "sentence-transformers":
         return SentenceTransformerEmbedder(settings.embedding_model, settings.embedding_device,
-                                           settings.embedding_batch_size)
+                                           settings.embedding_batch_size,
+                                           query_prefix=settings.embedding_query_prefix)
     raise ValueError(f"unknown EMBEDDING_PROVIDER {settings.embedding_provider!r}")
 
 

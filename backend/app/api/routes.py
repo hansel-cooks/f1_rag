@@ -7,10 +7,12 @@ import binascii
 from collections import defaultdict
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, sessionmaker
 
+from app.api.errors import ApiError
 from app.ask.deps import get_generator
 from app.ask.service import NOTICE, AskInput, AskService, Evidence, Generate
 from app.core.config import get_settings
@@ -28,10 +30,13 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.ingestion.manifest import read_manifest
+from app.llm.base import LLMResponse, NotConfiguredError
+from app.llm.byok import PROVIDERS, ByokError, UserGenerator, build_user_provider, list_models
 from app.llm.deps import get_llm
 from app.retrieval.chunking import CHUNKER_VERSION
 from app.retrieval.deps import get_vector_store
-from app.retrieval.embeddings import Embedder, get_embedder
+from app.retrieval.embeddings import Embedder, HashEmbedder, NullEmbedder, get_embedder
+from app.retrieval.query_vector import QueryVectorError, check_query_vector
 from app.retrieval.vectorstore import VectorStore, VectorStoreError
 from app.schemas.api import (
     AnswerOut,
@@ -54,8 +59,13 @@ from app.schemas.api import (
     IncidentSummary,
     LLMUsage,
     ModelInfo,
+    ModelOut,
+    ModelsRequest,
+    ModelsResponse,
     ParticipantOut,
     PenaltyOut,
+    ProviderInfoOut,
+    ProvidersResponse,
     ProviderStatusOut,
     ProviderUsage,
     SourceRef,
@@ -66,6 +76,9 @@ DB = Annotated[Session, Depends(get_db)]
 
 
 def _provider_health() -> ComponentHealth:
+    if get_settings().llm_byok == "required":
+        return ComponentHealth(status="configured",
+                               detail="users' own keys only: " + ", ".join(PROVIDERS))
     _, statuses = get_llm()
     enabled = [f"{p.name}:{p.model}" for p in statuses if p.enabled]
     if not enabled:
@@ -306,11 +319,65 @@ def _citation(e: Evidence) -> CitationOut:
         is_synthetic=h.is_synthetic)
 
 
+def _known_dim(embedder: Embedder) -> int | None:
+    """The embedder's dimension only if it is known without loading a model."""
+    if isinstance(embedder, (HashEmbedder, NullEmbedder)):
+        return embedder.dim or None
+    return None
+
+
+BYOK_NOTICE = ("Your key is sent with each question to this server, which passes it to the "
+               "provider you chose and then discards it. It is not stored or logged, and it is "
+               "kept only in this browser tab's memory. You are responsible for usage and any "
+               "charges on your provider account.")
+
+
+def get_byok_transport() -> httpx.BaseTransport | None:
+    """HTTP transport for user-key provider calls; tests override this with a mock."""
+    return None
+
+
+def _provider_out(pid: str) -> ProviderInfoOut:
+    p = PROVIDERS[pid]
+    return ProviderInfoOut(id=p.id, label=p.label, host=p.host, default_model=p.default_model,
+                           data_note=p.data_note)
+
+
+@router.get("/llm/providers", response_model=ProvidersResponse)
+def llm_providers() -> ProvidersResponse:
+    """Providers a user can connect with their own API key."""
+    return ProvidersResponse(byok=get_settings().llm_byok,
+                             providers=[_provider_out(p) for p in PROVIDERS], notice=BYOK_NOTICE)
+
+
+@router.post("/llm/models", response_model=ModelsResponse, responses={
+    400: {"model": ErrorBody}, 422: {"model": ErrorBody}, 502: {"model": ErrorBody}})
+def llm_models(body: ModelsRequest,
+               transport: Annotated[httpx.BaseTransport | None, Depends(get_byok_transport)]
+               ) -> ModelsResponse:
+    """Check a user's key against the provider's model list (no tokens used) and return the
+    models that can produce the JSON answers /ask needs. The key is not stored."""
+    if get_settings().llm_byok == "off":
+        raise ApiError(422, "byok_disabled", "This server does not accept user API keys.")
+    try:
+        models = list_models(body.provider, body.api_key.get_secret_value(), transport=transport)
+    except ByokError as e:
+        raise ApiError(e.status, e.code, str(e)) from e
+    return ModelsResponse(provider=_provider_out(body.provider),
+                          models=[ModelOut(**m) for m in models])
+
+
+def _no_llm(_: object) -> LLMResponse:
+    raise NotConfiguredError("No language model is connected", "none")
+
+
 @router.post("/ask", response_model=AskResponse, responses={
     422: {"model": ErrorBody}, 503: {"model": ErrorBody}})
 def ask(body: AskRequest, db: DB, store: Store,
         embedder: Annotated[Embedder, Depends(get_embedder)],
-        generate: Annotated[Generate, Depends(get_generator)]) -> AskResponse:
+        generate: Annotated[Generate, Depends(get_generator)],
+        transport: Annotated[httpx.BaseTransport | None, Depends(get_byok_transport)],
+        ) -> AskResponse:
     """Answer a question from retrieved regulation text and stewards' decisions.
 
     Every citation is validated against retrieved evidence spans before it is returned. If
@@ -320,11 +387,44 @@ def ask(body: AskRequest, db: DB, store: Store,
     personal data.
     """
     f = body.filters or AskFilters()
+    settings = get_settings()
+    vector: list[float] | None = None
+    if body.query_embedding is not None:
+        try:
+            vector = check_query_vector(body.query_embedding.model, body.query_embedding.vector,
+                                        settings, embedder_dim=_known_dim(embedder))
+        except QueryVectorError as e:
+            raise ApiError(422, e.code, str(e)) from e
+    elif settings.query_embedding == "client":
+        raise ApiError(422, "embedding_required",
+                       "query_embedding is required: this server does not embed questions. "
+                       "Wait for the in-browser model to finish loading and try again.")
+    user_gen: UserGenerator | None = None
+    if body.llm is not None:
+        if settings.llm_byok == "off":
+            raise ApiError(422, "byok_disabled", "This server does not accept user API keys.")
+        key = body.llm.api_key.get_secret_value()
+        try:
+            provider = build_user_provider(body.llm.provider, body.llm.model, key,
+                                           settings.llm_timeout, transport)
+        except ByokError as e:
+            raise ApiError(e.status, e.code, str(e)) from e
+        # usage rows go to the request's own database, in a separate session
+        user_gen = UserGenerator(provider, key,
+                                 sessionmaker(bind=db.get_bind(), expire_on_commit=False))
+        generate = user_gen
+    elif settings.llm_byok == "required":
+        generate = _no_llm  # never the server's own keys
     inp = AskInput(question=body.question.strip(), as_of=body.as_of, season=f.season,
                    event_id=f.event_id, driver_id=f.driver_id,
                    kinds=[str(k) for k in f.kinds] if f.kinds else None,
-                   include_synthetic=f.include_synthetic)
-    res = AskService(db, embedder, store, generate).ask(inp, trace_id=request_id_var.get())
+                   include_synthetic=f.include_synthetic, query_vector=vector)
+    try:
+        res = AskService(db, embedder, store, generate, min_score=settings.dense_min_score).ask(
+            inp, trace_id=request_id_var.get())
+    finally:
+        if user_gen is not None:
+            user_gen.close()
     scope = res.scope
     return AskResponse(
         mode=res.mode,  # type: ignore[arg-type]
