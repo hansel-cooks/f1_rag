@@ -16,6 +16,7 @@ dependencies = [
   "pdfplumber==0.11.11",
   "psycopg[binary]==3.3.9",
   "numpy==2.5.5",  # in-memory cosine search over the SQL vector store
+  "rapidfuzz==3.14.7",  # fuzzy matching of misspelt driver and event names (app/ask/names.py)
   "tzdata==2026.6",  # Gemini daily quotas reset at midnight Pacific; Windows has no tz database
 ]
 
@@ -34,6 +35,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.ask" = ["*.json"]  # abbreviation table (app/ask/acronyms.json)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

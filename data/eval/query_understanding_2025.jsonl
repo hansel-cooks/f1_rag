@@ -1,0 +1,14 @@
+{"id": "q01", "kind": "article", "query": "DRS detection zone", "expected": ["F1SR:22.1"]}
+{"id": "q02", "kind": "article", "query": "When can drivers use drs?", "expected": ["F1SR:22.1"]}
+{"id": "q03", "kind": "article", "query": "How fast must drivers go under the VSC?", "expected": ["F1SR:56.5"]}
+{"id": "q04", "kind": "article", "query": "What is the pitlane speed limit?", "expected": ["F1SR:34.7", "ISC:AppL.IV.5(c)"]}
+{"id": "q05", "kind": "decision", "query": "Why did Lewis get a grid penalty for impeding VER in Monte Carlo qualifying?", "expected": [48]}
+{"id": "q06", "kind": "decision", "query": "Bearmen penalised for leaving the track while defending in the COTA sprint", "expected": [71]}
+{"id": "q07", "kind": "decision", "query": "Did Lando gain an advantage by overtaking off track at Yas Marina?", "expected": [4]}
+{"id": "q08", "kind": "decision", "query": "Verstapen and Russel collision in Barcelona, what was the penalty?", "expected": [60]}
+{"id": "q09", "kind": "decision", "query": "Kimi crashed into Max at the Red Bull Ring", "expected": [10]}
+{"id": "q10", "kind": "decision", "query": "Who forced Oscar off the track at Spielberg?", "expected": [9]}
+{"id": "q11", "kind": "decision", "query": "Car 22 impeded car 4 in practice at Abu Dabi", "expected": [1]}
+{"id": "q12", "kind": "decision", "query": "Ocon forced Stroll off the track at Monzza", "expected": [34]}
+{"id": "q13", "kind": "decision", "query": "The Hulk and Gasly touched wheels at turn 5 in Abu Dhabi", "expected": [2, 3]}
+{"id": "q14", "kind": "decision", "query": "Piastri collided with Antonelli at turn 1 at Interlagos", "expected": [69]}

@@ -1,8 +1,10 @@
 """Deterministic question analysis: season, event, driver and article references.
 
-Names are matched only against what the database knows (event names, drivers' full names and
-unambiguous surnames), never guessed. Ambiguous matches are dropped with a note, so a filter
-is applied only when the question clearly points at one event or driver.
+Names are matched only against what the database knows (app/ask/names.py adds venues,
+nicknames, timing codes, car numbers and fuzzy matching of misspellings), never guessed.
+Ambiguous matches are dropped with a note, so a filter is applied only when the question
+clearly points at one event or driver. The search text gets abbreviations spelled out
+(app/ask/terms.py) and fuzzy-corrected names appended.
 """
 
 from __future__ import annotations
@@ -14,7 +16,19 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Driver, Event
+from app.ask.names import (
+    CIRCUITS,
+    NICKNAMES,
+    Lexicon,
+    Target,
+    car_numbers,
+    event_core,
+    first_name_key,
+    fold,
+    timing_code,
+)
+from app.ask.terms import expansions
+from app.db.models import Driver, DriverAlias, Event
 from app.retrieval.search import query_article_paths
 
 _YEAR = re.compile(r"\b(19[5-9]\d|20\d{2})\b")
@@ -30,20 +44,8 @@ class QuestionScope:
     driver_name: str | None = None
     article_paths: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-
-
-def _contains(text: str, phrase: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.I) is not None
-
-
-def _event_keys(name: str) -> list[str]:
-    """'Monaco Grand Prix' -> ['Monaco Grand Prix', 'Monaco']; 'Mexico City Grand Prix' -> also
-    'Mexico City'. Keys shorter than 4 letters are not used on their own."""
-    keys = [name]
-    core = re.sub(r"\b(Grand Prix|GP)\b", "", name, flags=re.I).strip()
-    if core and core != name and len(core) >= 4:
-        keys.append(core)
-    return keys
+    corrected: list[str] = field(default_factory=list)  # names read through fuzzy matching
+    search_text: str = ""  # the question plus expansions and corrected names, for retrieval
 
 
 def analyse(db: Session, question: str, season: int | None = None,
@@ -56,36 +58,87 @@ def analyse(db: Session, question: str, season: int | None = None,
         elif len(years) > 1:
             scope.notes.append("the question names several seasons; no season filter applied")
 
+    _match_event(db, question, scope, include_synthetic)
+    _match_driver(db, question, scope)
+    extra = scope.corrected + expansions(question)
+    scope.search_text = f"{question} ({'; '.join(extra)})" if extra else question
+    return scope
+
+
+def _match_event(db: Session, question: str, scope: QuestionScope, include_synthetic: bool) -> None:
     q = select(Event)
     if not include_synthetic:
         q = q.where(Event.is_synthetic.is_(False))
     if scope.season is not None:
         q = q.where(Event.season == scope.season)
-    events = [e for e in db.scalars(q) if any(_contains(question, k) for k in _event_keys(e.name))]
-    if len(events) == 1:
-        ev = events[0]
+    events = {e.id: e for e in db.scalars(q)}
+    lex = Lexicon()
+    present = set()
+    for e in events.values():
+        t = Target(e.id, f"{e.name} {e.season}")
+        name = fold(e.name)
+        present.add(name.lower())
+        lex.add(t, name, fuzzy=False)  # full names share "Grand Prix": fuzzy on the core only
+        if core := event_core(name):
+            lex.add(t, core)
+        for alias in CIRCUITS.get(name, ()):
+            lex.add(t, alias)
+    for name, aliases in CIRCUITS.items():
+        if name.lower() not in present:
+            for text in (name, event_core(name), *aliases):
+                lex.add_absent(name, text)
+    res = lex.match(question, "event is ambiguous ({names}); name the season")
+    scope.notes += res.notes
+    scope.notes += [f"no indexed documents for the {n}{f' {scope.season}' if scope.season else ''}"
+                    for n in res.absent]
+    if len(res.ids) == 1:
+        ev = events[res.ids[0]]
         scope.event_id, scope.event_name, scope.event_end = ev.id, ev.name, ev.end_date
         scope.season = scope.season or ev.season
-    elif len(events) > 1:
-        names = sorted({f"{e.name} {e.season}" for e in events})
-        scope.notes.append(f"event is ambiguous ({', '.join(names)}); name the season")
+        scope.corrected += [ev.name for _ in res.corrected]
+    elif len(res.ids) > 1:
+        scope.notes.append("several events named; decisions are not filtered by event")
 
+
+def _match_driver(db: Session, question: str, scope: QuestionScope) -> None:
     drivers = list(db.scalars(select(Driver)))
-    full = [d for d in drivers if _contains(question, d.full_name)]
-    if not full:
-        by_surname: dict[str, list[Driver]] = {}
-        for d in drivers:
-            surname = d.full_name.split()[-1]
-            if len(surname) >= 4:
-                by_surname.setdefault(surname.lower(), []).append(d)
-        for surname, ds in by_surname.items():
-            if _contains(question, surname):
-                if len(ds) == 1:
-                    full.append(ds[0])
-                else:
-                    scope.notes.append(f"surname '{surname}' matches several drivers; no driver filter")
-    if len(full) == 1:
-        scope.driver_id, scope.driver_name = full[0].id, full[0].full_name
-    elif len(full) > 1:
+    aliases = list(db.scalars(select(DriverAlias)))
+    if scope.season is not None:
+        in_season = {a.driver_id for a in aliases if a.season == scope.season}
+        if in_season:
+            drivers = [d for d in drivers if d.id in in_season]
+            aliases = [a for a in aliases if a.season == scope.season]
+    lex = Lexicon()
+    by_first: dict[str, set[str]] = {}
+    for d in drivers:
+        t = Target(d.id, d.full_name)
+        lex.add(t, d.full_name)
+        parts = fold(d.full_name).split()
+        if len(parts[-1]) >= 4:
+            lex.add(t, parts[-1])
+        by_first.setdefault(parts[0], set()).add(d.id)
+        for nick in NICKNAMES.get(d.full_name, ()):
+            lex.add(t, nick)
+        if code := timing_code(d.full_name):
+            lex.add(t, code, case_sensitive=True, fuzzy=False)
+    names = {d.id: d for d in drivers}
+    for first, ids in by_first.items():
+        if len(ids) == 1:  # a first name shared by two drivers is no clue
+            text, cs = first_name_key(first)
+            lex.add(lex.targets[next(iter(ids))], text, case_sensitive=cs, fuzzy=False)
+    res = lex.match(question, "the name matches several drivers ({names}); no driver filter")
+    scope.notes += res.notes
+    found = list(res.ids)
+    for n in car_numbers(question):
+        ids = {a.driver_id for a in aliases if a.car_number == n}
+        if len(ids) == 1:
+            found += [i for i in ids if i not in found]
+        elif ids:
+            scope.notes.append(f"car {n} was driven by several drivers; name the season or driver")
+    if len(found) == 1:
+        drv = names.get(found[0])
+        if drv is not None:
+            scope.driver_id, scope.driver_name = drv.id, drv.full_name
+            scope.corrected += [drv.full_name for _ in res.corrected]
+    elif len(found) > 1:
         scope.notes.append("several drivers named; decisions are not filtered by driver")
-    return scope

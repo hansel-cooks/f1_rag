@@ -9,6 +9,11 @@ Metrics per kind and overall: recall@1/@4/@5/@10 (an expected target among the f
 distinct targets) and MRR@10. Query vectors come from the embedder, or from a JSON file of
 precomputed vectors (``{"<id>": [floats]}``) so browser-side embeddings can be scored on the
 same footing.
+
+``router=True`` runs each question through the /ask question analysis first (app/ask/router):
+its season, event and driver filters (event and driver on decisions only, as in /ask) and its
+search text (abbreviations spelled out, misspelt names fixed). The server embedder then embeds
+the question with abbreviations spelled out, as the browser does.
 """
 
 from __future__ import annotations
@@ -71,14 +76,27 @@ def summarise(ranks: list[int | None]) -> dict[str, float]:
 
 
 def evaluate(db: Session, retriever: DenseRetriever, items: list[EvalItem],
-             vector_for: Callable[[EvalItem], list[float] | None] | None = None) -> dict[str, object]:
+             vector_for: Callable[[EvalItem], list[float] | None] | None = None,
+             router: bool = False) -> dict[str, object]:
+    from app.ask.router import analyse
+    from app.ask.terms import expand
+
     per_item: list[dict[str, object]] = []
     ranks: list[tuple[str, int | None]] = []
     for it in items:
         kinds = list(ARTICLE_KINDS) if it.kind == "article" else list(DECISION_KINDS)
         vec = vector_for(it) if vector_for else None
-        hits = retriever.search(it.query, k=30, flt=SearchFilter(kinds=kinds), candidates=60,
-                                vector=vec)
+        text, flt = it.query, SearchFilter(kinds=kinds)
+        if router:
+            scope = analyse(db, it.query)
+            text = scope.search_text or it.query
+            flt = SearchFilter(kinds=kinds, season=scope.season)
+            if it.kind == "decision":
+                flt = SearchFilter(kinds=kinds, season=scope.season, event_id=scope.event_id,
+                                   driver_id=scope.driver_id)
+            if vec is None and retriever.embedder is not None:
+                vec = retriever.embedder.embed_query(expand(it.query))
+        hits = retriever.search(text, k=30, flt=flt, candidates=60, vector=vec)
         rank = rank_of(it, hits)
         ranks.append((it.kind, rank))
         per_item.append({"id": it.id, "kind": it.kind, "rank": rank,
