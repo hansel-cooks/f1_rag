@@ -69,9 +69,11 @@ def cmd_search(args: argparse.Namespace) -> int:
     flt = SearchFilter(kinds=kinds, season=args.season, include_synthetic=args.include_synthetic,
                        available_before=as_of)
     with get_sessionmaker()() as db:
-        hits = DenseRetriever(db, get_embedder(), _store()).search(args.query, k=args.k, flt=flt)
+        hits = DenseRetriever(db, get_embedder(), _store(), lexical=args.mode == "hybrid").search(
+            args.query, k=args.k, flt=flt)
     print(json.dumps([{
         "chunk_id": h.chunk_id, "score": h.score, "match": h.match, "kind": h.kind,
+        "dense": h.dense_score, "bm25": h.lexical_score and round(h.lexical_score, 3),
         "source": h.article_path and f"{h.family} issue {h.issue} {h.article_path}"
         or f"{h.event_name} / {h.session}", "effective_date_status": h.effective_date_status,
         "same_text_issues": h.same_text_issues,
@@ -97,8 +99,10 @@ def cmd_eval(args: argparse.Namespace) -> int:
     store = _store()
     with get_sessionmaker()() as db:
         embedder = None if vectors else get_embedder()
-        result = evaluate(db, DenseRetriever(db, embedder, store), items, vector_for)
-    result = {"collection": store.collection, "query_vectors": args.vectors or "server embedder",
+        result = evaluate(db, DenseRetriever(db, embedder, store, lexical=args.mode == "hybrid"),
+                          items, vector_for)
+    result = {"collection": store.collection, "mode": args.mode,
+              "query_vectors": args.vectors or "server embedder",
               "query_prefix": get_settings().embedding_query_prefix, **result}
     print(json.dumps(result, indent=2))
     return 0
@@ -119,10 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--as-of", help="YYYY-MM-DD: only material published on or before")
     s.add_argument("--k", type=int, default=8)
     s.add_argument("--include-synthetic", action="store_true")
+    s.add_argument("--mode", choices=["dense", "hybrid"], default=get_settings().retrieval_mode)
     s.set_defaults(func=cmd_search)
     ev = sub.add_parser("eval", help="recall@k / MRR on a labelled question set")
     ev.add_argument("--set", default=str(get_settings().data_dir / "eval" / "retrieval_2025.jsonl"))
     ev.add_argument("--vectors", help="JSON {item id: query vector}, e.g. from the browser model")
+    ev.add_argument("--mode", choices=["dense", "hybrid"], default=get_settings().retrieval_mode)
     ev.set_defaults(func=cmd_eval)
     return p
 

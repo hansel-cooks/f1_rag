@@ -96,6 +96,11 @@ Do not create empty placeholder modules for later sprints.
    must match `backend/.env.production.example`; a test checks). Client vectors are untrusted
    (`retrieval/query_vector.py`). `QUERY_EMBEDDING=client|server|either`; the BGE-M3
    collection stays for rollback. Eval: `retrieval.cli eval` on `data/eval/retrieval_2025.jsonl`.
+   Hybrid (`RETRIEVAL_MODE=hybrid`, production): BM25 over `chunks.embed_text`
+   (`retrieval/lexical.py`, pure Python + numpy, filters via the store's payloads) fused with
+   dense by weighted RRF (RRF_K=10, LEXICAL_WEIGHT=0.7, tuned on the eval). Keyword-only hits
+   count only when some hit passed the dense floor (`ask/service.relevant`). Hits are hydrated
+   in bulk (~15 SQL statements per /ask).
    /ask takes 5 article + 4 decision hits; the dense score floor is model-specific
    (`DENSE_MIN_SCORE`: 0.64 for bge-small, default 0.5 for BGE-M3).
    Production vectors live in Neon Postgres (owner decision 2026-12-06, no Qdrant Cloud):

@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-06 (deployment in progress; Sprint 3 paused)_
+_Last updated: 2026-12-06 (deployed; Sprint 3 started)_
 
 ## Current focus: public deployment (owner request, 2026-12-06)
 Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
@@ -82,7 +82,7 @@ Phases (each needs tests + doc updates before it is ticked):
     scores (max difference 0) from Neon and local SqlVectorStore, so the local eval (recall@5
     0.944, MRR 0.868) holds on Neon. The full `retrieval.cli eval` was stopped after 55 min:
     it is round-trip bound from here (see latency below).
-  - Latency found: one /ask runs 105-242 SQL statements (lazy loading). From this machine
+  - Latency found: one /ask runs 105-242 SQL statements (lazy loading; fixed in S3.1: 15). From this machine
     (~390 ms round trip) that is ~50 s; the API must run in Singapore next to Neon (render.yaml
     region set). Fewer statements (eager loading) is a follow-up, not needed for launch.
   - The owner pasted the connection string in chat: reset the Neon password after setup
@@ -126,6 +126,31 @@ Free-tier facts checked 2026-12-06: Render free 512 MB / 0.1 CPU, sleeps after 1
 (~1 min wake); Neon free 1 GB per project (our DB is 18 MB), sleeps after 5 min; Qdrant Cloud
 free 1 GB RAM / 4 GB disk, suspended after 1 week unused and deleted after 4 weeks; Vercel
 Hobby $0, 100 GB transfer. bge-small-en-v1.5: 384 dims, 512 tokens, MIT; q8 ONNX 34 MB.
+
+## Sprint 3 (started 2026-12-06, owner roadmap)
+Owner roadmap (2026-12-06): query understanding (fuzzy names, aliases), hybrid retrieval
+(BM25 + RRF + light reranking), conversational RAG, Reddit community view, precedents,
+independent assessments, penalty statistics, 2024 and 2021 coverage, chat UI, Playwright.
+Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's account first.
+
+- [x] S3.1 Hybrid retrieval (BM25 + weighted RRF), measured. `app/retrieval/lexical.py`,
+  `RETRIEVAL_MODE=dense|hybrid` (production: hybrid), `retrieval.cli eval|search --mode`.
+  - Eval (54 questions, bge-small): dense r@1 0.815 / r@5 0.944 / r@10 1.0 / MRR 0.868;
+    plain RRF (k=60, w=1) 0.852 / 0.907 / 0.981 / 0.884 (worse r@5); tuned k=10, w=0.7:
+    0.833 / 0.963 / 1.0 / 0.880 (articles r@5 0.900 -> 0.933; decisions stay 1.0). Grid of
+    15 settings; each step is ~1 question, so gains are indicative.
+  - Relevance gate (`ask/service.relevant`): exact or dense >= DENSE_MIN_SCORE; keyword-only
+    hits only when the question is on-topic (another hit passed) and >= 2 terms match.
+    Off-topic checks unchanged (pizza, laptop, "weather in Monaco": 0 hits).
+  - Known gap: short acronym queries ("DRS detection zone") rank the right rule (F1SR 22.1,
+    driver adjustable bodywork) 2nd, but its cosine 0.53 is under the floor, so nothing is
+    returned. Fix planned in query understanding (acronym expansion), not by lowering the floor.
+  - Hydration in bulk: SQL statements per /ask 105-242 (dense) / 146-369 (hybrid before) ->
+    15. Removes most of the Neon round trips.
+  - Reranking: not added yet. A cross-encoder (bge-reranker) does not fit 512 MB with the
+    API; options to measure next: rerank in the browser, or none.
+  - Tests: test_lexical.py (tokenizer, BM25 + filters, exact first, same filter semantics as
+    dense, SQL-store index, gate). 223 pass. Not deployed yet.
 
 ## Sprint 2 (complete, local)
 **Sprint 2, Vertical slice: complete (local only).** Sprint 1 passed its exit gate (details below).

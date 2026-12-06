@@ -423,7 +423,8 @@ def ask(body: AskRequest, db: DB, store: Store,
                    kinds=[str(k) for k in f.kinds] if f.kinds else None,
                    include_synthetic=f.include_synthetic, query_vector=vector)
     try:
-        res = AskService(db, embedder, store, generate, min_score=settings.dense_min_score).ask(
+        res = AskService(db, embedder, store, generate, min_score=settings.dense_min_score,
+                         lexical=settings.retrieval_mode == "hybrid").ask(
             inp, trace_id=request_id_var.get())
     finally:
         if user_gen is not None:

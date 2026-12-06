@@ -127,6 +127,21 @@ takes 5 articles (recall@5 0.9) and 4 decisions. Cosine scores are model-specifi
 `DENSE_MIN_SCORE=0.64` for bge-small (every labelled correct hit scores at least 0.666;
 off-topic probes at most 0.63). Unset, the floor is 0.5, which suits BGE-M3.
 
+### Hybrid search (BM25 + dense)
+
+`RETRIEVAL_MODE=hybrid` (production) adds BM25 keyword search over the chunk text and merges
+it with the dense list by weighted Reciprocal Rank Fusion (k=10, BM25 weight 0.7, tuned on
+the labelled set). Exact article references still come first, and filters (season, event,
+driver, publication date) apply to both lists. Measured with bge-small:
+
+| Mode | recall@1 | recall@5 | recall@10 | MRR@10 |
+|---|---|---|---|---|
+| dense | 0.815 | 0.944 | 1.000 | 0.868 |
+| hybrid (plain RRF, k=60) | 0.852 | 0.907 | 0.981 | 0.884 |
+| hybrid (tuned) | 0.833 | 0.963 | 1.000 | 0.880 |
+
+Compare modes with `python -m app.retrieval.cli eval --mode dense|hybrid`.
+
 ## LLM providers
 
 Gemini (free tier) is the primary provider, with Groq as a fallback. Both use free keys:

@@ -36,6 +36,7 @@ def test_production_example_is_safe():
     env = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
     assert env["LLM_BYOK"] == "required"
     assert env["VECTOR_STORE"] == "sql"
+    assert env["RETRIEVAL_MODE"] == "hybrid"
     assert env["QUERY_EMBEDDING"] == "client"
     assert env["EMBEDDING_PROVIDER"] == "none"
     assert env["TRUSTED_PROXY_HOPS"] == "1"

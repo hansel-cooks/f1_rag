@@ -160,8 +160,25 @@ def gather_evidence(retriever: DenseRetriever, inp: AskInput, scope: QuestionSco
             kinds=list(DECISION_KINDS), season=scope.season, event_id=scope.event_id,
             driver_id=scope.driver_id, include_synthetic=inp.include_synthetic,
             available_before=cutoff), vector=inp.query_vector)
-    kept = [h for h in hits if h.match == "exact_article" or h.score >= min_score]
+    kept = relevant(hits, min_score)
     return [Evidence(f"E{i}", h) for i, h in enumerate(kept, start=1)]
+
+
+def relevant(hits: list[Hit], min_score: float) -> list[Hit]:
+    """Hits that pass the relevance floor.
+
+    Exact article matches always pass. Dense hits need cosine >= min_score (the measured
+    off-topic floor). A keyword-only hit (BM25, not in the dense list) passes only when the
+    question is on-topic, i.e. some hit passed on its own, and it shares at least two query
+    terms with the chunk; so an off-topic question still gets nothing.
+    """
+    strong = [h for h in hits if h.match == "exact_article"
+              or (h.dense_score if h.dense_score is not None else h.score) >= min_score
+              and h.match != "lexical"]
+    if not strong:
+        return []
+    ok = {id(h) for h in strong}
+    return [h for h in hits if id(h) in ok or (h.match == "lexical" and h.lexical_terms >= 2)]
 
 
 def evidence_block(evidence: list[Evidence]) -> str:
@@ -259,11 +276,12 @@ def _llm_failure(e: LLMError) -> str:
 
 class AskService:
     def __init__(self, db: Session, embedder: Embedder, store: VectorStore,
-                 generate: Generate, min_score: float | None = None) -> None:
+                 generate: Generate, min_score: float | None = None,
+                 lexical: bool = False) -> None:
         self.db = db
         # read at call time, so configuration and tests can change the floor
         self.min_score = MIN_DENSE_SCORE if min_score is None else min_score
-        self.retriever = DenseRetriever(db, embedder, store)
+        self.retriever = DenseRetriever(db, embedder, store, lexical=lexical)
         self.generate = generate
         self.index_version = f"{CHUNKER_VERSION}/{embedder.name}"
 
