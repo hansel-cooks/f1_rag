@@ -98,9 +98,19 @@ Phases (each needs tests + doc updates before it is ticked):
   - Found: Render's last X-Forwarded-For entry is client-controlled (12 requests with
     different fake values never hit the 10/min limit; the same fake value did). Cloudflare
     blocks client-supplied CF-Connecting-IP (403). Fix: `CLIENT_IP_HEADER=cf-connecting-ip`
-    (validated as an IP, XFF only as fallback); needs a push and a live re-test.
-  - Still to do: live re-test of per-IP limits after the fix; real-key BYOK answer (owner);
-    reset the Neon password (owner) and update .env + Render.
+    (validated as an IP, XFF only as fallback). Pushed (afd3920, CI green); live re-test:
+    12 requests with different fake X-Forwarded-For values -> 10 x 422 then 429. Fixed.
+  - Found: the owner's Gemini key check showed "Google Gemini gave HTTP 400". Google answers an
+    invalid key with 400 INVALID_ARGUMENT / API_KEY_INVALID (reproduced with a fake key), and
+    we only mapped 401/403. Fix 5a52311: key error reasons map to llm_key_rejected, and other
+    provider errors show the provider's scrubbed message. Live
+    (CI green): a fake key now returns 400 llm_key_rejected "Google Gemini rejected this API
+    key: API key not valid...". The owner's own key returns 403 PERMISSION_DENIED /
+    ACCESS_DENIED from Google directly (account or project not allowed to use the Gemini API,
+    e.g. a Workspace account); suggested Groq or a key from a personal account in AI Studio.
+  - Still to do: real-key BYOK answer (owner: check the key with the PowerShell command in the
+    chat, or create a new one in AI Studio); reset the Neon password (owner), update .env +
+    Render.
 
 Open owner decisions: FIA terms of use for public excerpts (not found on fia.com yet).
 Decided 2026-12-06: vectors in Neon Postgres instead of Qdrant Cloud, implemented as a plain
