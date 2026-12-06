@@ -64,7 +64,8 @@ def _no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
                 "LLM_FALLBACKS", "LLM_MODEL", "LLM_ALLOW_PAID", "DATABASE_URL",
                 "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "QDRANT_URL", "EMBEDDING_DIM",
                 "EMBEDDING_QUERY_PREFIX", "QUERY_EMBEDDING", "DENSE_MIN_SCORE", "LLM_BYOK",
-                "ADMIN_TOKEN", "VECTOR_STORE", "TRUSTED_PROXY_HOPS", "ALLOWED_ORIGINS"):
+                "ADMIN_TOKEN", "VECTOR_STORE", "TRUSTED_PROXY_HOPS", "CLIENT_IP_HEADER",
+                "ALLOWED_ORIGINS"):
         monkeypatch.delenv(var, raising=False)
     # API tests send many requests from one client; test_protect.py checks the real limits.
     for var in ("RATE_ASK_PER_MINUTE", "RATE_ASK_PER_HOUR", "RATE_ASK_GLOBAL_PER_MINUTE",

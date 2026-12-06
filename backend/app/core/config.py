@@ -77,8 +77,12 @@ class Settings(BaseSettings):
     rate_default_per_minute: int = 120
     ask_concurrency: int = 4  # /ask requests processed at once; more get 503 busy
     max_body_bytes: int = 64 * 1024
-    # How many proxies append to X-Forwarded-For in front of the app (Render: 1). 0 uses the
-    # socket peer address. The client IP is the entry this many hops from the right.
+    # Header holding the real client IP, set by the edge proxy and not forgeable by clients
+    # (Render: "cf-connecting-ip"). Empty = not used. Checked first; must parse as an IP.
+    client_ip_header: str = ""
+    # Fallback: how many proxies append to X-Forwarded-For in front of the app. 0 uses the
+    # socket peer address. The client IP is the entry this many hops from the right. On Render
+    # the last entry is client-controlled, so production relies on client_ip_header instead.
     trusted_proxy_hops: int = 0
     # Owner-only endpoints (/llm/usage) need header x-admin-token; unset = endpoint hidden.
     admin_token: SecretStr = SecretStr("")

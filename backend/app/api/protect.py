@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import threading
 import time
@@ -71,9 +72,31 @@ class SlidingWindow:
             self._events.clear()
 
 
-def client_ip(scope: Scope, hops: int) -> str:
+def _valid_ip(value: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def client_ip(scope: Scope, hops: int, header: str = "") -> str:
+    """The rate-limit key for a request.
+
+    ``header`` (CLIENT_IP_HEADER) names a single-IP header set by the edge proxy that clients
+    cannot forge; on Render that is Cloudflare's ``cf-connecting-ip`` (Cloudflare answers 403
+    to client-supplied copies). Measured on Render (2026-12-06): the last X-Forwarded-For entry
+    is client-controlled there, so ``hops`` is only a fallback for other hosts.
+    """
+    headers = scope.get("headers") or []
+    if header:
+        wanted = header.lower().encode("latin-1")
+        for name, value in headers:
+            if name == wanted:
+                ip = _valid_ip(value.decode("latin-1"))
+                if ip:
+                    return ip
     if hops > 0:
-        for name, value in scope.get("headers") or []:
+        for name, value in headers:
             if name == b"x-forwarded-for":
                 parts = [p.strip() for p in value.decode("latin-1").split(",") if p.strip()]
                 if len(parts) >= hops:
@@ -144,7 +167,7 @@ class ProtectMiddleware:
                 await _json_error(send_with_headers, 413, "payload_too_large",
                                   f"Request body is larger than {limit} bytes.")
                 return
-        ip = client_ip(scope, self.s.trusted_proxy_hops)
+        ip = client_ip(scope, self.s.trusted_proxy_hops, self.s.client_ip_header)
         bucket = self._bucket(method, path)
         for window, per_ip in self.limits[bucket]:
             wait = window.hit(f"{bucket}:{ip}" if per_ip else bucket)

@@ -52,7 +52,7 @@ Phases (each needs tests + doc updates before it is ticked):
     /llm/models 10/min, other 120/min) and a global ask limit 60/min -> 429 + Retry-After;
     64 KiB body cap (length header or streamed) -> 413; at most 4 concurrent /ask -> 503 busy;
     security headers (CSP default-src 'none' on the API, HSTS, nosniff, DENY, no-referrer,
-    no-store on /ask and /llm); `TRUSTED_PROXY_HOPS` picks the client IP from X-Forwarded-For.
+    no-store on /ask and /llm); client IP from `CLIENT_IP_HEADER` / `TRUSTED_PROXY_HOPS`.
     `/llm/usage` needs `ADMIN_TOKEN` (404 when unset, 403 wrong); CORS refuses "*"; generic
     500 handler returns `internal_error` with a trace id.
   - `DATABASE_URL` postgres:// and postgresql:// are switched to psycopg 3 (Neon's format).
@@ -87,7 +87,20 @@ Phases (each needs tests + doc updates before it is ticked):
     region set). Fewer statements (eager loading) is a follow-up, not needed for launch.
   - The owner pasted the connection string in chat: reset the Neon password after setup
     and update .env and Render.
-- [ ] 5. Deploy from GitHub, end-to-end tests, deployment and rollback docs.
+- [ ] 5. Deploy from GitHub, end-to-end tests, deployment and rollback docs. (in progress)
+  - Live 2026-12-06: page https://f1-rag.vercel.app (Vercel, root `frontend`), API
+    https://racecontrol-api.onrender.com (Render Blueprint, free, Singapore), Neon Singapore.
+    Repo github.com/hansel-cooks/f1_rag (public), `deploy` pushed to `main`; CI passed on GitHub.
+  - Checked live: health ok (1954 vectors); page loads, WebGPU model, rejoin question returns
+    9 sources (server 1.9 s); page CSP/HSTS/nosniff/DENY/COOP present; ORT runtime served as
+    application/wasm from the site; API headers present; foreign-origin preflight 400; 70 KB
+    body 413; /llm/usage 403 without token (ADMIN_TOKEN is set).
+  - Found: Render's last X-Forwarded-For entry is client-controlled (12 requests with
+    different fake values never hit the 10/min limit; the same fake value did). Cloudflare
+    blocks client-supplied CF-Connecting-IP (403). Fix: `CLIENT_IP_HEADER=cf-connecting-ip`
+    (validated as an IP, XFF only as fallback); needs a push and a live re-test.
+  - Still to do: live re-test of per-IP limits after the fix; real-key BYOK answer (owner);
+    reset the Neon password (owner) and update .env + Render.
 
 Open owner decisions: FIA terms of use for public excerpts (not found on fia.com yet).
 Decided 2026-12-06: vectors in Neon Postgres instead of Qdrant Cloud, implemented as a plain
@@ -95,8 +108,7 @@ table searched in numpy, no pgvector extension (free Qdrant clusters are
 suspended after 1 week unused and deleted after 4; the 1954 x 384 vectors are ~3 MB, one
 fewer account). Local Qdrant stays for development and BGE-M3 rollback.
 
-Open after phase 3: verify `TRUSTED_PROXY_HOPS=1` against Render's real X-Forwarded-For
-(phase 5); a real-key BYOK test (owner's key, phase 5); script-src keeps 'unsafe-inline'
+Open after phase 3: a real-key BYOK test (owner's key, phase 5); script-src keeps 'unsafe-inline'
 (Next's inline bootstrap; nonces would make every page dynamic); Turbopack also emits an
 unused 27 MB wasm copy into .next/static/media; FastAPI OpenTelemetry deprecation warning.
 

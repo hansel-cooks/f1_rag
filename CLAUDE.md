@@ -109,7 +109,10 @@ Do not create empty placeholder modules for later sprints.
    (thought tokens count against the output cap).
 11. Public hosting (Vercel page + Render free API + Neon). `app/api/protect.py` is pure ASGI
    middleware: per-IP and global rate limits, 64 KiB body cap, /ask concurrency cap,
-   security headers; client IP from X-Forwarded-For only via `TRUSTED_PROXY_HOPS`.
+   security headers; client IP from `CLIENT_IP_HEADER` (Render: cf-connecting-ip; Render's
+   last X-Forwarded-For entry is client-controlled), X-Forwarded-For via `TRUSTED_PROXY_HOPS`
+   only as fallback. Live: https://f1-rag.vercel.app + https://racecontrol-api.onrender.com,
+   deployed from github.com/hansel-cooks/f1_rag `main` (pushes deploy: ask first).
    `/llm/usage` needs `ADMIN_TOKEN`. Production settings live in `.env.production.example`
    and `render.yaml` (a test keeps them equal; secrets are `sync: false`, never committed).
    The image is slim (no torch), non-root, migrates at start. The page sends a CSP from
