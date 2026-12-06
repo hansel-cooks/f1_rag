@@ -107,12 +107,17 @@ class GeminiProvider:
             body = {}
 
         status = resp.status_code
-        message = str(body.get("error", {}).get("message", ""))[:300]
+        err = body.get("error") if isinstance(body, dict) else None
+        message = str(err.get("message", "") if isinstance(err, dict) else err or "")[:300]
         if status == 429:
             retry, scope = _quota_details(body)
             raise QuotaExhaustedError(f"Gemini quota exhausted: {message}", self.name,
                                       retry, scope)
-        if status in (401, 403):
+        details = (err.get("details") or []) if isinstance(err, dict) else []
+        reasons = {str(d.get("reason", "")) for d in details if isinstance(d, dict)}
+        # Google answers an invalid key with 400 INVALID_ARGUMENT / API_KEY_INVALID.
+        if status in (401, 403) or reasons & {"API_KEY_INVALID", "API_KEY_EXPIRED",
+                                              "API_KEY_SERVICE_BLOCKED"}:
             raise AuthError(f"Gemini rejected the API key ({status})", self.name)
         if status >= 500:
             raise ProviderUnavailableError(f"Gemini server error {status}", self.name)
