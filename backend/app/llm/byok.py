@@ -288,9 +288,13 @@ def list_models(provider: str, api_key: str, timeout: float = 20.0,
                 price = m.get("pricing") or {}
                 free = str(price.get("prompt")) == "0" and str(price.get("completion")) == "0"
                 out.append({"id": str(m.get("id", "")), "label": m.get("name") or m.get("id"),
-                            "free": free})
+                            "free": free, "_schema": "structured_outputs" in params})
     out = [m for m in out if m["id"] and MODEL_RE.fullmatch(m["id"])]
-    out.sort(key=lambda m: m["id"])
+    # Free models first (the page preselects the first one: never a paid model by default),
+    # then models that take a JSON schema (fewer fallbacks), then by id.
+    out.sort(key=lambda m: (m["free"] is False, not m.get("_schema", True), m["id"]))
+    for m in out:
+        m.pop("_schema", None)
     return out[:MAX_MODELS]
 
 

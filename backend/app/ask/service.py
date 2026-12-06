@@ -32,6 +32,7 @@ from app.llm.base import (
     AllProvidersUnavailableError,
     AuthError,
     BlockedError,
+    InvalidResponseError,
     LLMError,
     LLMRequest,
     LLMResponse,
@@ -280,6 +281,10 @@ def _llm_failure(e: LLMError) -> str:
         return "The model provider is unavailable or timed out"
     if isinstance(e, BlockedError):
         return "The model declined the request"
+    if isinstance(e, InvalidResponseError):
+        # provider text is scrubbed of keys before it gets here (llm/byok.py)
+        detail = str(e).split(": ", 1)[-1].strip().rstrip(".")[:200]
+        return f"The language model did not return a usable answer ({detail})"
     return f"The language model did not return a usable answer ({type(e).__name__})"
 
 

@@ -24,7 +24,8 @@ export type Connection =
 
 function pickModel(p: ProviderInfo, models: ModelInfo[]): string {
   if (p.default_model && models.some((m) => m.id === p.default_model)) return p.default_model;
-  return models[0]?.id ?? "";
+  // never preselect a model the provider marks as paid
+  return (models.find((m) => m.free === true) ?? models.find((m) => m.free !== false))?.id ?? "";
 }
 
 export function useLlmConnection() {

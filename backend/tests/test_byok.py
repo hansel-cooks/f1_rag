@@ -91,6 +91,36 @@ def test_openrouter_requires_parameter_support():
     assert body["provider"] == {"require_parameters": True} and body["model"] == "vendor/model:free"
 
 
+def test_openrouter_falls_back_to_json_mode_when_no_endpoint_takes_a_schema():
+    # aion-labs/aion-2.0 (2026-12-06): supports response_format but not a JSON schema, and only
+    # max_tokens; OpenRouter answers 404 "No endpoints found ..." to the schema form
+    seen: list[dict] = []
+    no_endpoint = httpx.Response(404, json={"error": {"message": "No endpoints found that can "
+                                                      "handle the requested parameters."}})
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        seen.append(body)
+        if body["response_format"]["type"] == "json_schema":
+            return no_endpoint
+        fenced = '```json\n{"a": "x"}\n```'  # fenced output is accepted
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                                                      "message": {"content": fenced}}]})
+
+    p = OpenRouterProvider(OPENAI_KEY, "vendor/model", transport=httpx.MockTransport(handler))
+    assert p.generate(REQ).data == {"a": "x"}
+    assert "max_tokens" in seen[0] and "max_completion_tokens" not in seen[0]
+    assert seen[1]["response_format"] == {"type": "json_object"}
+    assert "JSON Schema" in seen[1]["messages"][0]["content"]
+    p.generate(REQ)  # the provider remembers: no second schema attempt
+    assert len(seen) == 3 and seen[2]["response_format"] == {"type": "json_object"}
+
+    always = OpenRouterProvider(OPENAI_KEY, "vendor/model", transport=httpx.MockTransport(
+        lambda r: no_endpoint))
+    with pytest.raises(InvalidResponseError, match="choose another model"):
+        always.generate(REQ)
+
+
 @pytest.mark.parametrize("response,exc", [
     (httpx.Response(401, json={"error": {"message": "bad key"}}), AuthError),
     (httpx.Response(429, headers={"retry-after": "7"}, json={}), QuotaExhaustedError),
@@ -195,7 +225,11 @@ def test_list_models_filters_and_checks_the_key():
         if r.url.host == "openrouter.ai":
             assert "authorization" not in r.headers  # public list: the key is not sent
             return httpx.Response(200, json={"data": [
+                {"id": "a/paid-first-by-name", "supported_parameters": ["response_format"],
+                 "pricing": {"prompt": "0.0000008", "completion": "0.0000016"}},
                 {"id": "v/free:free", "name": "Free", "supported_parameters": ["response_format"],
+                 "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "w/free-schema:free", "supported_parameters": ["structured_outputs"],
                  "pricing": {"prompt": "0", "completion": "0"}},
                 {"id": "v/paid", "supported_parameters": ["structured_outputs"],
                  "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
@@ -211,7 +245,8 @@ def test_list_models_filters_and_checks_the_key():
     assert [m["id"] for m in list_models("openai", OPENAI_KEY, transport=t)] == ["gpt-test", "o9-mini"]
     assert [m["id"] for m in list_models("anthropic", CLAUDE_KEY, transport=t)] == ["claude-a"]
     assert [(m["id"], m["free"]) for m in list_models("openrouter", OPENAI_KEY, transport=t)] == [
-        ("v/free:free", True), ("v/paid", False)]
+        ("w/free-schema:free", True), ("v/free:free", True),  # free first, schema-capable first
+        ("v/paid", False), ("a/paid-first-by-name", False)]
     assert [m["id"] for m in list_models("gemini", "AIza-user-key-0123", transport=t)] == [
         "gemini-3.8-flash"]
     with pytest.raises(ByokError) as e:
