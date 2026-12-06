@@ -21,6 +21,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -334,3 +335,21 @@ class AskTrace(Base):
     citation_errors: Mapped[list[str]] = mapped_column(JSON, default=list)
     warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     latency_ms: Mapped[int] = mapped_column(Integer)
+
+
+class ChunkVector(Base):
+    """Dense vectors for chunks when the index lives in this database (VECTOR_STORE=sql).
+
+    One row per (collection, chunk): the collection names the embedding model, as Qdrant's
+    collection does. `vector` is little-endian float32 bytes; `payload` holds only the filter
+    fields and hashes (text and citations are read from `chunks`). Portable: no pgvector.
+    """
+
+    __tablename__ = "chunk_vectors"
+
+    collection: Mapped[str] = mapped_column(String(120), primary_key=True)
+    chunk_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

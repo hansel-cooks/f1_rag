@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.api.errors import ApiError
+from app.api.protect import require_admin
 from app.ask.deps import get_generator
 from app.ask.service import NOTICE, AskInput, AskService, Evidence, Generate
 from app.core.config import get_settings
@@ -89,8 +90,10 @@ def _provider_health() -> ComponentHealth:
     return ComponentHealth(status="configured", detail=detail)
 
 
-@router.get("/llm/usage", response_model=LLMUsage)
+@router.get("/llm/usage", response_model=LLMUsage, dependencies=[Depends(require_admin)],
+            include_in_schema=False)
 def llm_usage() -> LLMUsage:
+    """Owner-only: the server's own provider usage (needs x-admin-token)."""
     service, statuses = get_llm()
     return LLMUsage(
         allow_paid=get_settings().llm_allow_paid,

@@ -4,10 +4,10 @@ _Last updated: 2026-12-06 (deployment in progress; Sprint 3 paused)_
 
 ## Current focus: public deployment (owner request, 2026-12-06)
 Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
-Target: Vercel (page) + Render free (API) + Neon (Postgres + pgvector for the vectors), query
+Target: Vercel (page) + Render free (API) + Neon (Postgres, vectors in a plain table), query
 embeddings computed in the browser (Transformers.js), LLM calls with the user's own key
-through LiteLLM. No paid services without the owner's approval; the owner's LLM keys are
-never used in production.
+through our own httpx adapters (no LiteLLM). No paid services without the owner's approval;
+the owner's LLM keys are never used in production.
 
 Phases (each needs tests + doc updates before it is ticked):
 - [x] 1. Browser embeddings (2026-12-06). Evidence:
@@ -21,8 +21,9 @@ Phases (each needs tests + doc updates before it is ticked):
     torch. Page: Web Worker, WebGPU fp16 -> WASM q8 fallback, download progress, retry, `?cpu=1`.
   - Browser pane, API in client mode with no server embedder: WebGPU desktop answered the
     rejoin question citing F1SR 33.3; CPU path on a 375 px mobile viewport answered the
-    Tsunoda Qatar question citing its decision (facts / outcome / reason). Build bundles the
-    27 MB ORT wasm from our origin; model files come from huggingface.co.
+    Tsunoda Qatar question citing its decision (facts / outcome / reason). Model files come
+    from huggingface.co. (Correction found in phase 3: Transformers.js loads the ONNX runtime
+    from cdn.jsdelivr.net unless `wasmPaths` is set; it is now served from our origin.)
   - Owner accepted bge-small and ARTICLE_K=5 (2026-12-06). Score floor made a setting
     (`DENSE_MIN_SCORE`, 0.64 for bge-small): bge-small scores run higher than BGE-M3, so 0.5
     let off-topic text through ("football world cup" 0.63, "weather in Monaco" 0.66). All 54
@@ -43,18 +44,43 @@ Phases (each needs tests + doc updates before it is ticked):
   - Browser pane (API with LLM_BYOK=required): panel renders; no key -> sources only with a
     clear banner; a fake key sent to OpenAI came back "rejected"; the key appears nowhere in
     the server log. Not yet tested with a real user key (needs the owner's test key, phase 5).
-- [ ] 3. Production hardening (rate limits, size limits, CORS, admin protection, slim image)
-  and a pgvector `VectorStore` (same interface as Qdrant; re-run the 54-question eval on it).
+- [x] 3. Production hardening (2026-12-06).
+  - Vectors: `VECTOR_STORE=sql` keeps them in `chunk_vectors` (migration 0006, float32 bytes,
+    exact cosine in numpy; no pgvector extension needed, works on SQLite too). The 54-question
+    eval on local Postgres matches Qdrant exactly (bge-small 0.944 / 0.868). test_sqlstore.py.
+  - `app/api/protect.py` (pure ASGI, test_protect.py): per-IP limits (ask 6/min + 60/h,
+    /llm/models 10/min, other 120/min) and a global ask limit 60/min -> 429 + Retry-After;
+    64 KiB body cap (length header or streamed) -> 413; at most 4 concurrent /ask -> 503 busy;
+    security headers (CSP default-src 'none' on the API, HSTS, nosniff, DENY, no-referrer,
+    no-store on /ask and /llm); `TRUSTED_PROXY_HOPS` picks the client IP from X-Forwarded-For.
+    `/llm/usage` needs `ADMIN_TOKEN` (404 when unset, 403 wrong); CORS refuses "*"; generic
+    500 handler returns `internal_error` with a trace id.
+  - `DATABASE_URL` postgres:// and postgresql:// are switched to psycopg 3 (Neon's format).
+  - Slim image (backend/Dockerfile): python:3.12-slim, no torch, uid 10001, $PORT, migrations
+    at start (Render free has no pre-deploy step), one worker. Built and run against local
+    Postgres: health ok with 1954 SQL vectors, headers present, usage 404, foreign origin
+    refused, `id` = app. `.dockerignore` keeps .env out of the context. `render.yaml`
+    (free web service, health check, secrets `sync: false`); a test keeps it in step with
+    `.env.production.example`.
+  - Page: CSP + security headers in next.config.ts. ONNX runtime copied to public/ort/ by
+    scripts/copy-ort.mjs (prebuild/predev) and set as `wasmPaths`, so no CDN script source.
+    Production build in the browser pane, Cache Storage cleared: WebGPU and `?cpu=1` both
+    load the model from huggingface.co with no CSP violations; a sources-only ask works.
+  - CI: backend (ruff, mypy, pytest), image build + non-root check, frontend (npm ci
+    --ignore-scripts, tsc, build); read-only token. Not yet run on GitHub (nothing pushed).
 - [ ] 4. Data and vectors to Neon (local backups first; counts verified).
 - [ ] 5. Deploy from GitHub, end-to-end tests, deployment and rollback docs.
 
 Open owner decisions: FIA terms of use for public excerpts (not found on fia.com yet).
-Decided 2026-12-06: pgvector on Neon instead of Qdrant Cloud (free Qdrant clusters are
+Decided 2026-12-06: vectors in Neon Postgres instead of Qdrant Cloud, implemented as a plain
+table searched in numpy, no pgvector extension (free Qdrant clusters are
 suspended after 1 week unused and deleted after 4; the 1954 x 384 vectors are ~3 MB, one
 fewer account). Local Qdrant stays for development and BGE-M3 rollback.
 
-Phase 3 notes: Next.js telemetry off in builds (NEXT_TELEMETRY_DISABLED); CSP must allow
-huggingface.co (model files) and wasm; FastAPI OpenTelemetry deprecation warning in tests.
+Open after phase 3: verify `TRUSTED_PROXY_HOPS=1` against Render's real X-Forwarded-For
+(phase 5); a real-key BYOK test (owner's key, phase 5); script-src keeps 'unsafe-inline'
+(Next's inline bootstrap; nonces would make every page dynamic); Turbopack also emits an
+unused 27 MB wasm copy into .next/static/media; FastAPI OpenTelemetry deprecation warning.
 
 Free-tier facts checked 2026-12-06: Render free 512 MB / 0.1 CPU, sleeps after 15 min idle
 (~1 min wake); Neon free 1 GB per project (our DB is 18 MB), sleeps after 5 min; Qdrant Cloud
@@ -219,10 +245,10 @@ Scope and deployment (owner decisions)
 - [ ] Preload BGE-M3 at API startup so the first question does not wait 60-90 s.
 
 ## Known issues and limitations
-- Runs on localhost only; nothing is deployed. Public hosting needs a decision (host, cost,
-  rate limiting, LLM quota protection, Gemini free-tier privacy) before anything is exposed.
-- The Docker backend image is stale (built before /ask, returns 404 there) and has no
-  embedding model; use the local venv API (`.claude/launch.json` "api-local", port 8001).
+- Runs on localhost only; nothing is deployed yet (phases 4-5: Neon, Render, Vercel).
+- The compose `backend` service now builds the slim production image (no embedding model):
+  it needs `VECTOR_STORE=sql` or the qdrant service, and browser query vectors
+  (`QUERY_EMBEDDING=client`). For local BGE-M3 work use the venv API.
 - /ask latency is high: ~30 s per Gemini call even with low thinking, plus ~15 s to load
   BGE-M3 on the first query in a process. Not yet measured systematically.
 - The dense relevance floor (0.5) and the 4+4 evidence split are set by inspection, not

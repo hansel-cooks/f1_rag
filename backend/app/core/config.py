@@ -15,6 +15,9 @@ class Settings(BaseSettings):
 
     database_url: str = f"sqlite:///{(_REPO_ROOT / 'data' / 'processed' / 'racecontrol.db').as_posix()}"
     qdrant_url: str = "http://localhost:6333"
+    # Where dense vectors live: "qdrant" (local development) or "sql" (the chunk_vectors table
+    # in DATABASE_URL; production on Neon, no extra service).
+    vector_store: Literal["qdrant", "sql"] = "qdrant"
     # LLM providers. Keys are server-side only (SecretStr: never logged or serialised).
     # LLM_PROVIDER is the primary; LLM_FALLBACKS is a comma-separated ordered list.
     # LLM_MODEL / LLM_API_KEY (spec names) apply to the primary when its own vars are unset.
@@ -64,7 +67,21 @@ class Settings(BaseSettings):
     qdrant_timeout: float = 10.0
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = _REPO_ROOT / "data"
-    allowed_origins: str = "http://localhost:3000"
+    allowed_origins: str = "http://localhost:3000"  # comma-separated; "*" is refused
+
+    # Abuse protection (app/api/protect.py). Per client IP, in memory (one instance).
+    rate_ask_per_minute: int = 6
+    rate_ask_per_hour: int = 60
+    rate_ask_global_per_minute: int = 60  # all clients together: bounds spoofed-IP abuse
+    rate_models_per_minute: int = 10
+    rate_default_per_minute: int = 120
+    ask_concurrency: int = 4  # /ask requests processed at once; more get 503 busy
+    max_body_bytes: int = 64 * 1024
+    # How many proxies append to X-Forwarded-For in front of the app (Render: 1). 0 uses the
+    # socket peer address. The client IP is the entry this many hops from the right.
+    trusted_proxy_hops: int = 0
+    # Owner-only endpoints (/llm/usage) need header x-admin-token; unset = endpoint hidden.
+    admin_token: SecretStr = SecretStr("")
 
     request_min_interval: float = 1.0
     request_timeout: float = 30.0
@@ -92,9 +109,26 @@ class Settings(BaseSettings):
     def manifest_dir(self) -> Path:
         return self.data_dir / "manifests"
 
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, v: str) -> str:
+        # Hosted Postgres (Neon, Render) hands out postgres:// or postgresql:// URLs; SQLAlchemy
+        # would pick psycopg2 for those, which is not installed. Use psycopg 3 explicitly.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _no_wildcard_origin(cls, v: str) -> str:
+        if "*" in v:
+            raise ValueError("ALLOWED_ORIGINS must list exact origins; '*' is not allowed")
+        return v
+
     @property
     def origins(self) -> list[str]:
-        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()]
 
 
 @lru_cache

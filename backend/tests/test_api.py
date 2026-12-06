@@ -154,8 +154,14 @@ def test_health_reports_llm_providers(client):
     assert "fake:" in prov["detail"] and "disabled: groq" in prov["detail"]
 
 
-def test_llm_usage_endpoint(client):
-    body = client.get("/api/v1/llm/usage").json()
+def test_llm_usage_endpoint(client, monkeypatch):
+    from app.core.config import get_settings
+
+    assert client.get("/api/v1/llm/usage").status_code == 404  # hidden without ADMIN_TOKEN
+    monkeypatch.setenv("ADMIN_TOKEN", "owner-secret-123")
+    get_settings.cache_clear()
+    assert client.get("/api/v1/llm/usage", headers={"x-admin-token": "wrong"}).status_code == 403
+    body = client.get("/api/v1/llm/usage", headers={"x-admin-token": "owner-secret-123"}).json()
     assert body["allow_paid"] is False
     assert [(p["name"], p["enabled"]) for p in body["providers"]] == [("fake", True),
                                                                       ("groq", False)]

@@ -63,5 +63,12 @@ def _no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in ("GEMINI_API_KEY", "GROQ_API_KEY", "LLM_API_KEY", "LLM_PROVIDER",
                 "LLM_FALLBACKS", "LLM_MODEL", "LLM_ALLOW_PAID", "DATABASE_URL",
                 "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "QDRANT_URL", "EMBEDDING_DIM",
-                "EMBEDDING_QUERY_PREFIX", "QUERY_EMBEDDING", "DENSE_MIN_SCORE", "LLM_BYOK"):
+                "EMBEDDING_QUERY_PREFIX", "QUERY_EMBEDDING", "DENSE_MIN_SCORE", "LLM_BYOK",
+                "ADMIN_TOKEN", "VECTOR_STORE", "TRUSTED_PROXY_HOPS", "ALLOWED_ORIGINS"):
         monkeypatch.delenv(var, raising=False)
+    # API tests send many requests from one client; test_protect.py checks the real limits.
+    for var in ("RATE_ASK_PER_MINUTE", "RATE_ASK_PER_HOUR", "RATE_ASK_GLOBAL_PER_MINUTE",
+                "RATE_MODELS_PER_MINUTE", "RATE_DEFAULT_PER_MINUTE", "ASK_CONCURRENCY"):
+        monkeypatch.setenv(var, "100000")
+    from app.core.config import get_settings
+    get_settings.cache_clear()

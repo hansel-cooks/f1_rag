@@ -23,16 +23,15 @@ from app.core.logging import configure_logging
 from app.db.models import Chunk
 from app.db.session import get_sessionmaker
 from app.retrieval.chunking import CHUNKER_VERSION
+from app.retrieval.deps import build_vector_store
 from app.retrieval.embeddings import get_embedder
 from app.retrieval.indexer import index_vectors, sync_chunks
 from app.retrieval.search import ARTICLE_KINDS, DECISION_KINDS, DenseRetriever
-from app.retrieval.vectorstore import QdrantStore, SearchFilter, collection_name
+from app.retrieval.vectorstore import SearchFilter, VectorStore
 
 
-def _store() -> QdrantStore:
-    s = get_settings()
-    # One collection per embedding model (dimensions differ); naming it does not load the model.
-    return QdrantStore(s.qdrant_url, collection_name(get_embedder().name), timeout=s.qdrant_timeout)
+def _store() -> VectorStore:
+    return build_vector_store(get_settings())
 
 
 def cmd_build(args: argparse.Namespace) -> int:

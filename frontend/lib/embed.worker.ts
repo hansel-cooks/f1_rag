@@ -20,6 +20,24 @@ export type WorkerOut =
 env.allowLocalModels = false; // only the pinned remote model, never a same-origin path
 env.useBrowserCache = true;
 
+// The ONNX runtime comes from this site (public/ort/, copied by scripts/copy-ort.mjs), never from
+// a CDN. Same file choice as Transformers.js: the asyncify build, except Safari before 26
+// without WebGPU. No blob-URL wasm cache, so the CSP needs no blob: script source.
+function ortSuffix(): string {
+  const ua = navigator.userAgent;
+  const m = /Version\/(\d+)[^ ]* .*Safari\//.exec(ua);
+  const oldSafari = m !== null && !/Chrome|Chromium|Edg|CriOS|FxiOS/.test(ua) && Number(m[1]) < 26;
+  return oldSafari && !("gpu" in navigator) ? "" : ".asyncify";
+}
+const ortBase = new URL("/ort/", self.location.origin).href;
+env.useWasmCache = false;
+if (env.backends.onnx.wasm) {
+  env.backends.onnx.wasm.wasmPaths = {
+    mjs: `${ortBase}ort-wasm-simd-threaded${ortSuffix()}.mjs`,
+    wasm: `${ortBase}ort-wasm-simd-threaded${ortSuffix()}.wasm`,
+  };
+}
+
 const post = (m: WorkerOut) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 let extractor: FeatureExtractionPipeline | null = null;

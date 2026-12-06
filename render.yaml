@@ -1,0 +1,41 @@
+# Render Blueprint for the RaceControl AI API (free web service, Docker).
+# Free plan notes: the service sleeps after 15 minutes idle (first request then takes ~1 min),
+# has 512 MB RAM, and has no pre-deploy step, so migrations run when the container starts.
+# Secrets (sync: false) are entered once in the Render dashboard and never committed.
+# Keep these values in step with backend/.env.production.example (tests/test_config.py).
+services:
+  - type: web
+    runtime: docker
+    name: racecontrol-api
+    plan: free
+    region: oregon            # pick the region closest to the Neon database (phase 4)
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: checksPass
+    numInstances: 1
+    envVars:
+      - key: EMBEDDING_PROVIDER
+        value: none
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_DIM
+        value: "384"
+      - key: EMBEDDING_QUERY_PREFIX
+        value: "Represent this sentence for searching relevant passages: "
+      - key: QUERY_EMBEDDING
+        value: client
+      - key: DENSE_MIN_SCORE
+        value: "0.64"
+      - key: LLM_BYOK
+        value: required
+      - key: VECTOR_STORE
+        value: sql
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
