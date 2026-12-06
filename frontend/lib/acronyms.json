@@ -1,0 +1,14 @@
+{
+  "_comment": "Abbreviations expanded before searching (backend/app/ask/terms.py and frontend/lib/acronyms.ts, same rules). Upper-case forms match case-sensitively as whole words unless the entry sets anycase (not an ordinary word). Keep frontend/lib/acronyms.json identical (a test checks).",
+  "entries": [
+    {"abbr": ["DRS"], "full": "driver adjustable bodywork", "anycase": true},
+    {"abbr": ["VSC"], "full": "virtual safety car", "anycase": true},
+    {"abbr": ["SC"], "full": "safety car"},
+    {"abbr": ["FP1", "FP2", "FP3"], "full": "free practice", "anycase": true},
+    {"abbr": ["DSQ"], "full": "disqualified", "anycase": true},
+    {"abbr": ["DQ"], "full": "disqualified"},
+    {"abbr": ["ISC"], "full": "International Sporting Code"},
+    {"abbr": ["PU"], "full": "power unit"},
+    {"abbr": ["pitlane"], "full": "pit lane"}
+  ]
+}

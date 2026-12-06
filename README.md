@@ -142,6 +142,20 @@ driver, publication date) apply to both lists. Measured with bge-small:
 
 Compare modes with `python -m app.retrieval.cli eval --mode dense|hybrid`.
 
+### Question understanding
+
+Before searching, the question is read for a season, an event and a driver
+(`app/ask/router.py`, `app/ask/names.py`). Events match by name, venue or country
+("Silverstone", "Interlagos", "Austria"); drivers by full name, surname, first name,
+common nickname ("Hulk"), timing code ("VER") or car number ("car 44", "#81"). Misspellings
+are matched with RapidFuzz ("Verstapen", "Monacco") and reported as "Read 'Verstapen' as Max
+Verstappen". A name that fits several drivers or events is not guessed: the answer says so
+and no filter is applied. Abbreviations are spelled out for searching ("DRS" -> "driver
+adjustable bodywork", table `backend/app/ask/acronyms.json`, applied in the browser before
+embedding and on the server for keyword search). On a set of 14 reworded questions
+(`data/eval/query_understanding_2025.jsonl`, `eval --router`), article recall@5 goes from
+0.50 to 0.75 and MRR from 0.41 to 0.78; the main set is unchanged (recall@5 0.963).
+
 ## LLM providers
 
 Gemini (free tier) is the primary provider, with Groq as a fallback. Both use free keys:

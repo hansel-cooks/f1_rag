@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-06 (deployed; Sprint 3 started)_
+_Last updated: 2026-12-06 (deployed; Sprint 3: S3.1 live, S3.2 done locally)_
 
 ## Current focus: public deployment (owner request, 2026-12-06)
 Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
@@ -150,7 +150,35 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
   - Reranking: not added yet. A cross-encoder (bge-reranker) does not fit 512 MB with the
     API; options to measure next: rerank in the browser, or none.
   - Tests: test_lexical.py (tokenizer, BM25 + filters, exact first, same filter semantics as
-    dense, SQL-store index, gate). 223 pass. Not deployed yet.
+    dense, SQL-store index, gate). 223 pass. Deployed 2026-12-06 (0c49644); checked live: a
+    question where the modes disagree ranks F1SR 45.1 first, as hybrid does (1.7 s).
+- [x] S3.2 Query understanding (2026-12-06). `app/ask/names.py`, `app/ask/terms.py`,
+  `acronyms.json` (copy in frontend/lib, test keeps them equal), RapidFuzz 3.14.7 (pinned).
+  - Events by name, venue or country (table `CIRCUITS`), accents ignored ("Sao Paulo").
+    Drivers by full name, unique surname / first name (first names that are ordinary words,
+    e.g. "Max", "Lance", only when capitalised), nicknames, timing codes (upper case, not in
+    all-caps questions) and car numbers (season-unique, from `driver_aliases`). Candidates are
+    limited to the season's drivers when a season is known.
+  - Fuzzy only when nothing matched exactly: 1-3 word spans vs names of 5+ letters, same first
+    letter, ratio >= 85, clear winner (3 points), not a longer word starting with the name
+    ("stroller"). Known events with no data (e.g. Australian GP) are noted and never
+    fuzzy-read as another event ("Austrian"). Ambiguity -> note, no filter.
+  - Search text = question + spelled-out abbreviations + fuzzy-corrected names (keyword
+    search); the browser embeds the question with abbreviations spelled out (same rules,
+    `frontend/lib/acronyms.ts`, checked identical on 25 strings). "DRS detection zone" now
+    returns F1SR 22.1 (dense 0.53 -> 0.68). A reverse expansion ("virtual safety car" ->
+    +VSC) was tried and dropped: it cost a05 its top-5 place.
+  - Decisions filtered by both a named driver and a named event pass the score floor (the
+    question is about exactly them): "Why was Tsunada penalised at Lusail?" returned nothing
+    (browser vector of the misspelt question under 0.64), now his Qatar sprint decision.
+  - Eval: `retrieval.cli eval --router` applies the /ask analysis. Main set unchanged
+    (0.833 / 0.963 / 1.0 / 0.880; old router identical). New set of 14 reworded questions
+    (`data/eval/query_understanding_2025.jsonl`, labels copied from the main set): no router
+    r@5 0.857 / MRR 0.832 -> 0.929 / 0.938 (articles 0.50 / 0.41 -> 0.75 / 0.78; decisions
+    1.0 either way, so filters add precision there, not recall). Remaining miss q03 (VSC
+    speed, F1SR 56.5 at rank 8): near-tie among Article 56 sub-articles, as a05 before.
+  - Tests: test_query_understanding.py (8) + gate test in test_ask.py. 232 pass. Browser
+    pane (local API in production mode): both questions above checked. Not deployed yet.
 
 ## Sprint 2 (complete, local)
 **Sprint 2, Vertical slice: complete (local only).** Sprint 1 passed its exit gate (details below).

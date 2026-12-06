@@ -102,11 +102,16 @@ Do not create empty placeholder modules for later sprints.
    count only when some hit passed the dense floor (`ask/service.relevant`). Hits are hydrated
    in bulk (~15 SQL statements per /ask).
    /ask takes 5 article + 4 decision hits; the dense score floor is model-specific
-   (`DENSE_MIN_SCORE`: 0.64 for bge-small, default 0.5 for BGE-M3).
+   (`DENSE_MIN_SCORE`: 0.64 for bge-small, default 0.5 for BGE-M3). Decisions filtered by a
+   named driver and a named event skip the floor. `eval --router` applies the /ask analysis;
+   `data/eval/query_understanding_2025.jsonl` covers misspellings, venues, abbreviations.
    Production vectors live in Neon Postgres (owner decision 2026-12-06, no Qdrant Cloud):
    `VECTOR_STORE=sql` -> `retrieval/sqlstore.py`, table `chunk_vectors`, exact cosine in
    numpy, no pgvector extension. Local Qdrant stays for development and rollback.
-10. /ask (`app/ask/`): deterministic router -> evidence E1..En (fenced, untrusted) -> JSON
+10. /ask (`app/ask/`): deterministic router (`names.py`: venues, nicknames, codes, car
+   numbers, RapidFuzz misspellings only when nothing matched exactly; ambiguity -> note, no
+   filter; `terms.py` + `acronyms.json` spell out abbreviations, same rules in
+   `frontend/lib/acronyms.ts`) -> evidence E1..En (fenced, untrusted) -> JSON
    claims -> server-side citation validation (ids exist, each claim cited, numbers present
    in cited text) -> one retry -> evidence_only. Never return a citation that was not
    validated. Warnings come from metadata, not the model. `ask_traces` stores a question

@@ -151,16 +151,25 @@ def gather_evidence(retriever: DenseRetriever, inp: AskInput, scope: QuestionSco
     cutoff = (datetime.combine(inp.as_of, dtime.max, tzinfo=UTC) if inp.as_of else None)
     hits: list[Hit] = []
     want = set(inp.kinds or ["article", "decision"])
+    text = scope.search_text or inp.question  # abbreviations spelled out, misspelt names fixed
     if "article" in want:
-        hits += retriever.search(inp.question, k=ARTICLE_K, flt=SearchFilter(
+        hits += retriever.search(text, k=ARTICLE_K, flt=SearchFilter(
             kinds=["article"], season=scope.season, include_synthetic=inp.include_synthetic,
             available_before=cutoff), vector=inp.query_vector)
+    named: list[Hit] = []
     if "decision" in want:
-        hits += retriever.search(inp.question, k=DECISION_K, flt=SearchFilter(
+        found = retriever.search(text, k=DECISION_K, flt=SearchFilter(
             kinds=list(DECISION_KINDS), season=scope.season, event_id=scope.event_id,
             driver_id=scope.driver_id, include_synthetic=inp.include_synthetic,
             available_before=cutoff), vector=inp.query_vector)
-    kept = relevant(hits, min_score)
+        # A question naming both the driver and the event is about exactly these decisions,
+        # even when its wording (a misspelt name, a short question) scores under the floor.
+        if scope.event_id and scope.driver_id:
+            named = found
+        else:
+            hits += found
+    passed = relevant(hits, min_score) if hits else []
+    kept = passed + [h for h in named if h not in passed]
     return [Evidence(f"E{i}", h) for i, h in enumerate(kept, start=1)]
 
 

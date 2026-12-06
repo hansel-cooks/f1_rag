@@ -166,6 +166,21 @@ def test_no_evidence_means_no_model_call(loaded):  # noqa: F811
     assert res.mode == "insufficient_evidence"
 
 
+def test_named_driver_and_event_decisions_pass_the_floor(loaded):  # noqa: F811
+    # an impossible floor: nothing passes on score, but naming the driver and the event (here
+    # with a misspelt surname) still brings that driver's decisions at that event
+    def gen(req):
+        return _resp({"status": "insufficient_evidence", "claims": []})
+
+    q = "Why was Alphha penalised at the Synthetic Test Grand Prix?"
+    res = _service(loaded, gen, min_score=1.1).ask(AskInput(q, include_synthetic=True))
+    assert res.scope.driver_name == "Test Driver Alpha" and res.evidence
+    assert all(e.hit.kind != "article" for e in res.evidence)
+    # the event alone is not enough
+    q = "What happened at the Synthetic Test Grand Prix?"
+    assert _service(loaded, gen, min_score=1.1).ask(AskInput(q, include_synthetic=True)).evidence == []
+
+
 def test_fake_provider_output_never_passes_validation(loaded):  # noqa: F811
     from app.llm.fake import FakeProvider
 

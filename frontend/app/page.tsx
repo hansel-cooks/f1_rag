@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, ask, KIND_LABEL, type AskResponse, type Citation } from "@/lib/api";
 import { useEmbedder, type EmbedStatus } from "@/lib/useEmbedder";
+import { expandAbbreviations } from "@/lib/acronyms";
 import { useLlmConnection } from "@/lib/useLlmConnection";
 import { ModelPanel } from "./ModelPanel";
 
@@ -39,7 +40,7 @@ export default function AskPage() {
     try {
       let queryEmbedding;
       try {
-        queryEmbedding = await embedder.embed(q.trim());
+        queryEmbedding = await embedder.embed(expandAbbreviations(q.trim()));
       } catch (e) {
         throw new ApiError("embedding_error", `The search model in your browser failed: ${String(e)}`, 0, null, null);
       }
