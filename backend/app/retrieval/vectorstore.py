@@ -51,6 +51,7 @@ class VectorStore(Protocol):
     def upsert(self, points: list[Point]) -> None: ...
     def delete(self, ids: list[int]) -> None: ...
     def hashes(self) -> dict[int, tuple[str, str]]: ...
+    def payloads(self) -> dict[int, dict[str, object]]: ...
     def set_payload(self, id: int, payload: dict[str, object]) -> None: ...
     def count(self) -> int: ...
     def search(self, vector: list[float], limit: int, flt: SearchFilter) -> list[ScoredPoint]: ...
@@ -132,6 +133,9 @@ class MemoryStore:
         return {i: (str(p.payload.get("content_hash")), str(p.payload.get("payload_hash")))
                 for i, p in self.points.items()}
 
+    def payloads(self) -> dict[int, dict[str, object]]:
+        return {i: dict(p.payload) for i, p in self.points.items()}
+
     def set_payload(self, id: int, payload: dict[str, object]) -> None:
         self.points[id].payload = dict(payload)
 
@@ -206,11 +210,17 @@ class QdrantStore:
         self._req("PUT", "/points/payload?wait=true", {"payload": payload, "points": [id]})
 
     def hashes(self) -> dict[int, tuple[str, str]]:
-        out: dict[int, tuple[str, str]] = {}
+        return {i: (str(p.get("content_hash")), str(p.get("payload_hash")))
+                for i, p in self._scroll(["content_hash", "payload_hash"]).items()}
+
+    def payloads(self) -> dict[int, dict[str, object]]:
+        return self._scroll(True)
+
+    def _scroll(self, with_payload: object) -> dict[int, dict[str, object]]:
+        out: dict[int, dict[str, object]] = {}
         offset: object = None
         while True:
-            body: dict[str, object] = {"limit": 1000,
-                                       "with_payload": ["content_hash", "payload_hash"],
+            body: dict[str, object] = {"limit": 1000, "with_payload": with_payload,
                                        "with_vector": False}
             if offset is not None:
                 body["offset"] = offset
@@ -219,8 +229,7 @@ class QdrantStore:
                 return out
             result = res["result"]
             for p in result["points"]:  # type: ignore[index]
-                pl = p.get("payload") or {}
-                out[int(p["id"])] = (str(pl.get("content_hash")), str(pl.get("payload_hash")))
+                out[int(p["id"])] = dict(p.get("payload") or {})
             offset = result.get("next_page_offset")  # type: ignore[attr-defined]
             if offset is None:
                 return out

@@ -7,7 +7,7 @@
       "runtimeArgs": [
         "-NoProfile",
         "-Command",
-        "$env:HF_HUB_OFFLINE='1'; $env:EMBEDDING_PROVIDER='none'; $env:EMBEDDING_MODEL='BAAI/bge-small-en-v1.5'; $env:EMBEDDING_DIM='384'; $env:QUERY_EMBEDDING='client'; $env:DENSE_MIN_SCORE='0.64'; $env:LLM_BYOK='required'; $env:ALLOWED_ORIGINS='http://localhost:3000,http://localhost:3001'; $env:EMBEDDING_QUERY_PREFIX='Represent this sentence for searching relevant passages: '; Set-Location C:/coding/rag/backend; ../.venv/Scripts/uvicorn.exe app.api.main:app --port 8001"
+        "$env:HF_HUB_OFFLINE='1'; $env:EMBEDDING_PROVIDER='none'; $env:EMBEDDING_MODEL='BAAI/bge-small-en-v1.5'; $env:EMBEDDING_DIM='384'; $env:QUERY_EMBEDDING='client'; $env:DENSE_MIN_SCORE='0.64'; $env:LLM_BYOK='required'; $env:VECTOR_STORE='sql'; $env:RETRIEVAL_MODE='hybrid'; $env:ALLOWED_ORIGINS='http://localhost:3000,http://localhost:3001'; $env:EMBEDDING_QUERY_PREFIX='Represent this sentence for searching relevant passages: '; Set-Location C:/coding/rag/backend; ../.venv/Scripts/uvicorn.exe app.api.main:app --port 8001"
       ],
       "port": 8001
     },

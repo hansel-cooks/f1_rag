@@ -75,6 +75,11 @@ class SqlVectorStore:
                 ChunkVector.collection == self.collection)).all()
         return {cid: (str(p.get("content_hash")), str(p.get("payload_hash"))) for cid, p in rows}
 
+    def payloads(self) -> dict[int, dict[str, object]]:
+        with self._lock:
+            self._refresh()
+            return {cid: dict(p) for cid, p in zip(self._ids, self._payloads, strict=True)}
+
     def set_payload(self, id: int, payload: dict[str, object]) -> None:
         with self._session() as db:
             row = db.get(ChunkVector, (self.collection, id))

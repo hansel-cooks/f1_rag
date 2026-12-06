@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     # Where dense vectors live: "qdrant" (local development) or "sql" (the chunk_vectors table
     # in DATABASE_URL; production on Neon, no extra service).
     vector_store: Literal["qdrant", "sql"] = "qdrant"
+    # "dense": vector search only; "hybrid": dense + BM25 keyword search merged by RRF.
+    retrieval_mode: Literal["dense", "hybrid"] = "dense"
     # LLM providers. Keys are server-side only (SecretStr: never logged or serialised).
     # LLM_PROVIDER is the primary; LLM_FALLBACKS is a comma-separated ordered list.
     # LLM_MODEL / LLM_API_KEY (spec names) apply to the primary when its own vars are unset.
