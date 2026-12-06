@@ -99,7 +99,7 @@ export function ModelPanel({ llm }: { llm: Llm }) {
             ))}
           </select>
         </div>
-        <div className="grid min-w-0 flex-1 gap-1">
+        <div className="grid min-w-48 flex-1 gap-1">
           <label htmlFor="llm-key" className="text-xs font-semibold text-grey-700">
             Your API key
           </label>

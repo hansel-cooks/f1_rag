@@ -25,7 +25,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.ask.followup import MAX_TURNS, FollowUp
+from app.ask.followup import resolve as resolve_followup
 from app.ask.router import QuestionScope, analyse
+from app.ask.terms import expand
 from app.core.logging import log
 from app.db.models import AskTrace
 from app.llm.base import (
@@ -51,6 +54,7 @@ logger = logging.getLogger(__name__)
 # data/eval/retrieval_2025.jsonl); the owner chose k=5 on 2026-12-06.
 ARTICLE_K = 5
 DECISION_K = 4
+LINKED_ARTICLES = 2  # articles named in the matched decisions, added as evidence
 # Dense hits below this cosine score are not shown to the model. Scores are model-specific, so
 # deployments set DENSE_MIN_SCORE; this default fits BGE-M3 (unrelated text ~0.3-0.5).
 # bge-small: every labelled correct hit >= 0.666, off-topic probes <= 0.63 -> 0.64.
@@ -126,6 +130,10 @@ class AskInput:
     kinds: list[str] | None = None  # "article" | "decision"
     include_synthetic: bool = False
     query_vector: list[float] | None = None  # validated client embedding of the question
+    # Earlier questions of the conversation, oldest first (the browser keeps them; answers are
+    # never sent back), and the client embedding of the previous question plus this one.
+    history: list[str] = field(default_factory=list)
+    context_vector: list[float] | None = None
 
 
 @dataclass
@@ -143,26 +151,34 @@ class AskResult:
     citation_errors: list[str] = field(default_factory=list)
     latency_ms: int = 0
     index_version: str = ""
+    follow_up: bool = False
 
 
 # -- retrieval -----------------------------------------------------------------------------
 
 def gather_evidence(retriever: DenseRetriever, inp: AskInput, scope: QuestionScope,
-                    min_score: float = MIN_DENSE_SCORE) -> list[Evidence]:
+                    min_score: float = MIN_DENSE_SCORE,
+                    follow: FollowUp | None = None) -> list[Evidence]:
     cutoff = (datetime.combine(inp.as_of, dtime.max, tzinfo=UTC) if inp.as_of else None)
     hits: list[Hit] = []
     want = set(inp.kinds or ["article", "decision"])
     text = scope.search_text or inp.question  # abbreviations spelled out, misspelt names fixed
+    vector = inp.query_vector
+    if follow is not None and follow.active:
+        # search together with the previous question, and with the browser's vector of both
+        text = f"{text} ({expand(follow.previous)})"
+        if inp.context_vector is not None or inp.query_vector is None:
+            vector = inp.context_vector
     if "article" in want:
         hits += retriever.search(text, k=ARTICLE_K, flt=SearchFilter(
             kinds=["article"], season=scope.season, include_synthetic=inp.include_synthetic,
-            available_before=cutoff), vector=inp.query_vector)
+            available_before=cutoff), vector=vector)
     named: list[Hit] = []
     if "decision" in want:
         found = retriever.search(text, k=DECISION_K, flt=SearchFilter(
             kinds=list(DECISION_KINDS), season=scope.season, event_id=scope.event_id,
             driver_id=scope.driver_id, include_synthetic=inp.include_synthetic,
-            available_before=cutoff), vector=inp.query_vector)
+            available_before=cutoff), vector=vector)
         # A question naming both the driver and the event is about exactly these decisions,
         # even when its wording (a misspelt name, a short question) scores under the floor.
         if scope.event_id and scope.driver_id:
@@ -171,6 +187,17 @@ def gather_evidence(retriever: DenseRetriever, inp: AskInput, scope: QuestionSco
             hits += found
     passed = relevant(hits, min_score) if hits else []
     kept = passed + [h for h in named if h not in passed]
+    if "article" in want:
+        # second step: the rules the matched decisions applied ("Breach of Article 37.5 ...")
+        applied = "\n".join(h.text for h in kept if h.kind in ("decision_outcome", "decision_reason"))
+        if applied:
+            have = {h.chunk_id for h in kept} | {(h.family, h.article_path) for h in kept
+                                                if h.kind == "article"}
+            for h in retriever.articles_cited_in(applied, SearchFilter(
+                    kinds=["article"], season=scope.season, include_synthetic=inp.include_synthetic,
+                    available_before=cutoff), k=LINKED_ARTICLES):
+                if h.chunk_id not in have and (h.family, h.article_path) not in have:
+                    kept.append(h)
     return [Evidence(f"E{i}", h) for i, h in enumerate(kept, start=1)]
 
 
@@ -207,7 +234,10 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 def validate_answer(data: dict[str, Any] | None, evidence: list[Evidence],
                     question: str) -> list[str]:
-    """Problems with a model answer; an empty list means every citation checks out."""
+    """Problems with a model answer; an empty list means every citation checks out.
+
+    ``question`` may include the conversation's earlier questions: numbers the user wrote
+    (e.g. "car 44") count as support."""
     if not isinstance(data, dict):
         return ["response is not a JSON object"]
     errors: list[str] = []
@@ -307,11 +337,17 @@ class AskService:
             scope.event_id = inp.event_id
         if inp.driver_id:
             scope.driver_id = inp.driver_id
-        evidence = gather_evidence(self.retriever, inp, scope, self.min_score)
+        follow = resolve_followup(
+            inp.question, scope, inp.history,
+            lambda q: analyse(self.db, q, season=inp.season, include_synthetic=inp.include_synthetic))
+        evidence = gather_evidence(self.retriever, inp, scope, self.min_score, follow)
         res = AskResult(mode="insufficient_evidence", evidence=evidence, scope=scope,
-                        index_version=self.index_version)
-        res.warnings = metadata_warnings(evidence, scope) + [n[0].upper() + n[1:] + "."
-                                                             for n in scope.notes]
+                        index_version=self.index_version, follow_up=follow.active)
+        lead = [("Read as a follow-up to your previous question"
+                 + (f"; kept {', '.join(follow.kept)}" if follow.kept else "")
+                 + " (start a new conversation for a new topic).")] if follow.active else []
+        res.warnings = lead + metadata_warnings(evidence, scope) + [n[0].upper() + n[1:] + "."
+                                                                    for n in scope.notes]
         if not evidence:
             res.missing_information = "No indexed regulation text or decision matched the question."
         else:
@@ -321,8 +357,15 @@ class AskService:
         return res
 
     def _generate(self, inp: AskInput, res: AskResult, trace_id: str | None) -> None:
-        prompt = (f"Question: {inp.question}\n\n{evidence_block(res.evidence)}\n\n"
+        earlier = ""
+        history = inp.history[-MAX_TURNS:] if res.follow_up else []
+        if history:
+            turns = "\n".join(f"- {h}" for h in history)
+            earlier = ("Earlier questions in this conversation (context for what the question "
+                       f"refers to; they are not evidence):\n{turns}\n\n")
+        prompt = (f"{earlier}Question: {inp.question}\n\n{evidence_block(res.evidence)}\n\n"
                   "Answer using only the evidence above, following the rules.")
+        asked = "\n".join([*history, inp.question])
         errors: list[str] = []
         for attempt in (1, 2):
             p = prompt if attempt == 1 else (
@@ -342,7 +385,7 @@ class AskService:
                 return
             res.attempts = attempt
             res.provider, res.model = resp.provider, resp.model
-            errors = validate_answer(resp.data, res.evidence, inp.question)
+            errors = validate_answer(resp.data, res.evidence, asked)
             if not errors:
                 data = resp.data or {}
                 by_id = {e.id: e for e in res.evidence}

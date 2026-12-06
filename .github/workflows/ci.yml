@@ -65,3 +65,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
       - run: npm run build
+      # Chat page tests against the production build. API and embedding model are mocked;
+      # the runner's preinstalled Google Chrome is used (no Playwright browser download).
+      - run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: frontend/test-results/
+          retention-days: 7

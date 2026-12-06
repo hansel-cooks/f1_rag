@@ -22,3 +22,7 @@ frontend/next-env.d.ts
 frontend/*.tsbuildinfo
 frontend/.env.local
 frontend/public/ort/
+
+# Playwright output
+frontend/test-results/
+frontend/playwright-report/

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -37,6 +37,7 @@ class EvalItem:
     kind: str
     query: str
     expected: list[str]
+    history: list[str] = field(default_factory=list)  # earlier questions (follow-up sets)
 
 
 def load_items(path: Path) -> list[EvalItem]:
@@ -46,7 +47,8 @@ def load_items(path: Path) -> list[EvalItem]:
             d = json.loads(line)
             if d["kind"] not in ("article", "decision"):
                 raise ValueError(f"{d['id']}: unknown kind {d['kind']!r}")
-            items.append(EvalItem(d["id"], d["kind"], d["query"], [str(x) for x in d["expected"]]))
+            items.append(EvalItem(d["id"], d["kind"], d["query"], [str(x) for x in d["expected"]],
+                                  [str(h) for h in d.get("history", [])]))
     return items
 
 
@@ -77,7 +79,8 @@ def summarise(ranks: list[int | None]) -> dict[str, float]:
 
 def evaluate(db: Session, retriever: DenseRetriever, items: list[EvalItem],
              vector_for: Callable[[EvalItem], list[float] | None] | None = None,
-             router: bool = False) -> dict[str, object]:
+             router: bool = False, history: bool = True) -> dict[str, object]:
+    from app.ask.followup import resolve
     from app.ask.router import analyse
     from app.ask.terms import expand
 
@@ -90,12 +93,18 @@ def evaluate(db: Session, retriever: DenseRetriever, items: list[EvalItem],
         if router:
             scope = analyse(db, it.query)
             text = scope.search_text or it.query
+            embed_text = it.query
+            if history and it.history:  # as /ask does for a conversation (ask/followup.py)
+                follow = resolve(it.query, scope, it.history, lambda q: analyse(db, q))
+                if follow.active:
+                    text = f"{text} ({expand(follow.previous)})"
+                    embed_text = f"{follow.previous}\n{it.query}"
             flt = SearchFilter(kinds=kinds, season=scope.season)
             if it.kind == "decision":
                 flt = SearchFilter(kinds=kinds, season=scope.season, event_id=scope.event_id,
                                    driver_id=scope.driver_id)
             if vec is None and retriever.embedder is not None:
-                vec = retriever.embedder.embed_query(expand(it.query))
+                vec = retriever.embedder.embed_query(expand(embed_text))
         hits = retriever.search(text, k=30, flt=flt, candidates=60, vector=vec)
         rank = rank_of(it, hits)
         ranks.append((it.kind, rank))

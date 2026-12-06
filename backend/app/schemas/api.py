@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 
 
 class ErrorBody(BaseModel):
@@ -202,6 +202,13 @@ class AskRequest(BaseModel):
     as_of: date | None = Field(None, description="Only use material published on or before this date.")
     filters: AskFilters | None = None
     query_embedding: QueryEmbedding | None = None
+    history: list[Annotated[str, StringConstraints(min_length=1, max_length=1000)]] = Field(
+        default_factory=list, max_length=4,
+        description="Earlier questions of this conversation, oldest first (at most 4). Answers "
+                    "are not sent back. The server keeps no conversation state.")
+    context_embedding: QueryEmbedding | None = Field(
+        None, description="Browser embedding of the last history question and this question, "
+                          "joined by a newline; used when the question is a follow-up.")
     llm: LLMCredential | None = Field(
         None, description="Your own LLM provider key for this request. Never stored or logged; "
                           "you are responsible for usage and charges on your provider account.")
@@ -282,6 +289,7 @@ class AskCoverage(BaseModel):
     article_references: list[str]
     as_of: date | None
     synthetic_included: bool
+    follow_up: bool = False
 
 
 class ModelInfo(BaseModel):

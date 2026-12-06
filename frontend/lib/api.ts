@@ -45,6 +45,8 @@ export interface AskResponse {
     article_references: string[];
     as_of: string | null;
     synthetic_included: boolean;
+    /** The server read the question as a follow-up to the earlier ones. */
+    follow_up?: boolean;
   };
   warnings: string[];
   notice: string;
@@ -59,6 +61,10 @@ export interface AskParams {
   asOf?: string;
   /** Question vector computed in the browser (see lib/useEmbedder.ts). */
   queryEmbedding?: { model: string; vector: number[] };
+  /** Earlier questions of this chat, oldest first (at most 4). Answers are never sent. */
+  history?: string[];
+  /** Vector of the last earlier question and this one, joined by a newline. */
+  contextEmbedding?: { model: string; vector: number[] };
   /** The user's own provider key: sent with this request only, never stored. */
   llm?: LlmCredential;
 }
@@ -146,6 +152,8 @@ export async function ask(params: AskParams, signal?: AbortSignal): Promise<AskR
   if (params.asOf) body.as_of = params.asOf;
   if (params.season) body.filters = { season: params.season };
   if (params.queryEmbedding) body.query_embedding = params.queryEmbedding;
+  if (params.history?.length) body.history = params.history;
+  if (params.contextEmbedding) body.context_embedding = params.contextEmbedding;
   if (params.llm) body.llm = { provider: params.llm.provider, model: params.llm.model, api_key: params.llm.apiKey };
   return request<AskResponse>("/api/v1/ask", {
     method: "POST",

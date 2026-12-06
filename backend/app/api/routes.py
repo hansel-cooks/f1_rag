@@ -392,10 +392,15 @@ def ask(body: AskRequest, db: DB, store: Store,
     f = body.filters or AskFilters()
     settings = get_settings()
     vector: list[float] | None = None
+    context_vector: list[float] | None = None
     if body.query_embedding is not None:
         try:
             vector = check_query_vector(body.query_embedding.model, body.query_embedding.vector,
                                         settings, embedder_dim=_known_dim(embedder))
+            if body.context_embedding is not None:
+                context_vector = check_query_vector(
+                    body.context_embedding.model, body.context_embedding.vector, settings,
+                    embedder_dim=_known_dim(embedder))
         except QueryVectorError as e:
             raise ApiError(422, e.code, str(e)) from e
     elif settings.query_embedding == "client":
@@ -421,7 +426,9 @@ def ask(body: AskRequest, db: DB, store: Store,
     inp = AskInput(question=body.question.strip(), as_of=body.as_of, season=f.season,
                    event_id=f.event_id, driver_id=f.driver_id,
                    kinds=[str(k) for k in f.kinds] if f.kinds else None,
-                   include_synthetic=f.include_synthetic, query_vector=vector)
+                   include_synthetic=f.include_synthetic, query_vector=vector,
+                   history=[h.strip() for h in body.history if h.strip()],
+                   context_vector=context_vector)
     try:
         res = AskService(db, embedder, store, generate, min_score=settings.dense_min_score,
                          lexical=settings.retrieval_mode == "hybrid").ask(
@@ -442,7 +449,8 @@ def ask(body: AskRequest, db: DB, store: Store,
             event=scope.event_name if scope else None,
             driver=scope.driver_name if scope else None,
             article_references=scope.article_paths if scope else [],
-            as_of=body.as_of, synthetic_included=f.include_synthetic),
+            as_of=body.as_of, synthetic_included=f.include_synthetic,
+            follow_up=res.follow_up),
         warnings=res.warnings, notice=NOTICE,
         model=ModelInfo(provider=res.provider, model=res.model, attempts=res.attempts)
         if res.provider and res.model else None,

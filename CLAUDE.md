@@ -21,16 +21,18 @@ is not an official steward.
 ## Stack
 Python 3.12+ (3.13 locally), FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL 16 via
 compose (the default in .env; tests use temporary SQLite), httpx, BeautifulSoup, pdfplumber, pytest, ruff, mypy.
-Planned: Qdrant, sentence-transformers (BGE-M3, BGE reranker), BM25, an LLM adapter with a
-fake provider, Next.js + TypeScript + Tailwind, and Playwright.
+Also in use: Qdrant (local), sentence-transformers (BGE-M3), BM25, RapidFuzz, the LLM
+adapters with a fake provider, Next.js + TypeScript + Tailwind, Transformers.js, Playwright.
+Not decided yet: a reranker.
 
 ## Repository layout
 ```
 backend/app/{api,core,schemas,db,ingestion,llm,retrieval,ask}  # steward/ comes later
 backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces, 0006 chunk_vectors
 backend/tests/                                # offline; synthetic fixtures only
-frontend/app/{page,ModelPanel}.tsx, frontend/lib/{api,useEmbedder,useLlmConnection,embed.worker}.ts  # Next.js 16 UI
+frontend/app/{page,Answer,ModelPanel}.tsx, frontend/lib/{api,chats,acronyms,useEmbedder,useLlmConnection,embed.worker}.ts  # Next.js 16 UI
 frontend/lib/embedding.json  frontend/scripts/copy-ort.mjs (ONNX runtime -> public/ort/, ignored)
+frontend/e2e/ + playwright.config.ts (mocked API + embedder, installed Chrome, desktop + mobile)
 backend/Dockerfile (slim prod image)  render.yaml  backend/.env.production.example  .github/workflows/ci.yml
 data/manifests/ data/eval/ (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
@@ -117,6 +119,13 @@ Do not create empty placeholder modules for later sprints.
    validated. Warnings come from metadata, not the model. `ask_traces` stores a question
    hash, never the question. Gemini thinking defaults to `GEMINI_THINKING_LEVEL=low`
    (thought tokens count against the output cap).
+   Follow-ups (`followup.py`, deterministic): the browser keeps chats (localStorage,
+   `frontend/lib/chats.ts`; the server stores no conversations) and sends `history` (<=4
+   earlier questions, never answers) + `context_embedding` (previous + "\n" + question).
+   Openers, pointers ("that rule"), pronouns without antecedent or very short questions are
+   follow-ups: event/driver/season are inherited unless the question names its own. Earlier
+   questions are prompt context, not evidence (validation accepts their numbers). Articles
+   cited in matched decisions are added as `linked_article` hits (`LINKED_ARTICLES=2`).
 11. Public hosting (Vercel page + Render free API + Neon). `app/api/protect.py` is pure ASGI
    middleware: per-IP and global rate limits, 64 KiB body cap, /ask concurrency cap,
    security headers; client IP from `CLIENT_IP_HEADER` (Render: cf-connecting-ip; Render's
@@ -172,6 +181,7 @@ logos or imply affiliation.
 ..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
 docker compose up -d --build                              # Postgres + Qdrant + slim backend on :8000 (no server embedder)
 # frontend/: npm run dev (NEXT_PUBLIC_API_BASE, default http://localhost:8000); npm run build; npx tsc --noEmit
+# frontend/: npm run test:e2e   (Playwright; reuses npm run dev on :3000; CI=1 uses next start after a build)
 # .claude/launch.json: api-local (venv API on :8001 in production embedding mode: no server
 #   embedder, bge-small, QUERY_EMBEDDING=client) + web (:3000 -> :8001; ?cpu=1 forces WASM)
 #   + web-prod (next build + start on :3001, production CSP)

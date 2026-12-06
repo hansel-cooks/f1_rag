@@ -1,0 +1,14 @@
+{"id": "f01", "kind": "decision", "history": ["What happened with Hamilton in Monaco qualifying?"], "query": "Why was he given a grid penalty?", "expected": [48]}
+{"id": "f02", "kind": "decision", "history": ["What happened to Bearman in the Austin sprint?"], "query": "Why was he penalised?", "expected": [71]}
+{"id": "f03", "kind": "decision", "history": ["Tell me about Lando Norris in Abu Dhabi"], "query": "Did he gain an advantage by overtaking Tsunoda off track?", "expected": [4]}
+{"id": "f04", "kind": "decision", "history": ["How did Oscar Piastri's Austrian Grand Prix go?"], "query": "Who forced him off the track?", "expected": [9]}
+{"id": "f05", "kind": "decision", "history": ["What did Jack Doohan do in China?"], "query": "Did he force another driver off the track?", "expected": [25]}
+{"id": "f06", "kind": "decision", "history": ["Alex Albon in Baku"], "query": "And the collision with Colapinto?", "expected": [12]}
+{"id": "f07", "kind": "decision", "history": ["What happened at the Spanish Grand Prix?", "What about Verstappen?"], "query": "Why was he penalised for the collision with Russell?", "expected": [60]}
+{"id": "f08", "kind": "decision", "history": ["Lewis Hamilton at the Mexico City Grand Prix"], "query": "Did he gain a lasting advantage by leaving the track?", "expected": [41]}
+{"id": "f09", "kind": "decision", "history": ["George Russell in the Monaco race"], "query": "Did he gain an advantage by leaving the track?", "expected": [49]}
+{"id": "f10", "kind": "decision", "history": ["Hamilton at the Singapore Grand Prix"], "query": "Why was he penalised for track limits?", "expected": [57]}
+{"id": "f11", "kind": "decision", "history": ["Liam Lawson in Bahrain"], "query": "What about his collision with Hulkenberg at turn 1?", "expected": [15]}
+{"id": "f12", "kind": "decision", "history": ["Esteban Ocon at Monza"], "query": "Did he force Stroll off the track?", "expected": [34]}
+{"id": "f13", "kind": "article", "history": ["Tell me about the virtual safety car"], "query": "How fast must drivers go under it?", "expected": ["F1SR:56.5"]}
+{"id": "f14", "kind": "article", "history": ["A driver went off the track at turn 4"], "query": "When may he rejoin it?", "expected": ["F1SR:33.3", "ISC:AppL.IV.2(c)"]}

@@ -59,7 +59,7 @@ class SpanRef:
 class Hit:
     chunk_id: int
     score: float
-    match: str  # exact_article | dense | lexical | hybrid (in both lists)
+    match: str  # exact_article | dense | lexical | hybrid (in both lists) | linked_article
     kind: str
     text: str
     document_id: int
@@ -153,6 +153,13 @@ class DenseRetriever:
             hit.lexical_score = sig.get("lexical")
             hit.lexical_terms = int(sig.get("terms", 0))
         return collapse_issues(hits)[:k]
+
+    def articles_cited_in(self, text: str, flt: SearchFilter, k: int = 2) -> list[Hit]:
+        """Articles that ``text`` refers to (e.g. a decision's "Breach of Article 37.5 of the
+        ... Sporting Regulations"), under the same filters as an exact match: the second step
+        from a decision to the rule it applied."""
+        ids = list(dict.fromkeys(self._exact(text, flt)))
+        return collapse_issues(self.hydrate([(cid, 1.0, "linked_article") for cid in ids]))[:k]
 
     def _exact(self, query: str, flt: SearchFilter) -> list[int]:
         if flt.kinds and "article" not in flt.kinds:
