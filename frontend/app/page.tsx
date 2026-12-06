@@ -6,14 +6,10 @@ import { useEmbedder, type EmbedStatus } from "@/lib/useEmbedder";
 import { expandAbbreviations } from "@/lib/acronyms";
 import { useLlmConnection } from "@/lib/useLlmConnection";
 import { historyOf, newId, useChats, type Chat, type Turn } from "@/lib/chats";
+import { EXAMPLES_DATE, SAVED_EXAMPLES, type SavedExample } from "@/lib/examples";
+import { useServerStatus, type ServerState } from "@/lib/useServerStatus";
 import { ModelPanel } from "./ModelPanel";
-import { CitationDrawer, ErrorBox, Loading, Result } from "./Answer";
-
-const EXAMPLES = [
-  "Under the 2025 rules, when may a driver rejoin the track after leaving it?",
-  "What does the driving standards guidance say about more than one change of direction?",
-  "Why was Yuki Tsunoda penalised at the Qatar Grand Prix?",
-];
+import { CitationDrawer, ErrorBox, Loading, Result, precedentSource } from "./Answer";
 
 type Pending = { chatId: string; turnId: string; started: number };
 
@@ -29,6 +25,7 @@ export default function AskPage() {
   const embedder = useEmbedder();
   const llm = useLlmConnection();
   const store = useChats();
+  const server = useServerStatus();
 
   const chat = store.chats.find((c) => c.id === activeId);
   const turns = chat?.turns ?? [];
@@ -90,6 +87,29 @@ export default function AskPage() {
     }
   }
 
+  /** Example questions: asked live with a connected model, otherwise the saved answer opens. */
+  function pickExample(ex: SavedExample) {
+    if (llm.conn.kind === "connected") {
+      void submit(ex.question);
+      return;
+    }
+    const now = Date.now();
+    store.addChat({
+      id: activeId,
+      title: ex.question,
+      created: now,
+      updated: now,
+      turns: ex.turns.map((t) => ({
+        id: newId(),
+        question: t.question,
+        askedAt: now,
+        response: t.response,
+        saved: EXAMPLES_DATE,
+      })),
+    });
+    input.current?.focus();
+  }
+
   // keep the newest turn in view
   const end = useRef<HTMLDivElement>(null);
   const lastTurnId = turns.at(-1)?.id;
@@ -99,21 +119,23 @@ export default function AskPage() {
 
   return (
     <>
-      <header className="bg-navy text-white">
-        <div className="mx-auto flex max-w-6xl items-end justify-between gap-4 px-5 pt-5 pb-4">
-          <div>
-            <p className="font-display text-3xl font-bold uppercase tracking-wide leading-none">
-              RaceControl <span className="text-red">AI</span>
-            </p>
-            <p className="mt-1 text-sm text-grey-300">
-              Independent analysis of F1 sporting regulations and stewards&apos; decisions. Not an official
-              steward and not affiliated with the FIA or Formula 1.
-            </p>
-          </div>
+      <header className="bg-header text-white">
+        <div className="mx-auto max-w-6xl px-5 pt-7 pb-6">
+          <p className="font-display text-4xl font-bold uppercase leading-none tracking-wide sm:text-5xl">
+            RaceControl <span className="text-red">AI</span>
+          </p>
+          <p className="mt-3 max-w-3xl text-base text-white/90 sm:text-lg">
+            Ask about F1 rules and stewards&apos; decisions. Every sentence of an answer cites a source the server
+            has checked, and comparable past decisions are shown side by side.
+          </p>
+          <p className="mt-2 text-xs text-grey-300">
+            Independent analysis of public FIA documents. Not an official steward and not affiliated with the FIA or
+            Formula 1.
+          </p>
         </div>
-        <div className="h-1 bg-red" aria-hidden="true" />
+        <div className="stripe-red h-1" aria-hidden="true" />
       </header>
-
+      <ServerBanner state={server} />
       <div className="mx-auto max-w-6xl px-5 py-6 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-8">
         <ChatList
           chats={store.chats}
@@ -140,7 +162,7 @@ export default function AskPage() {
           </div>
 
           <section aria-label="Conversation" aria-live="polite" aria-busy={busy} className="grid gap-8">
-            {turns.length === 0 && !busy && <Idle onPick={(q) => void submit(q)} />}
+            {turns.length === 0 && !busy && <Idle live={llm.conn.kind === "connected"} onPick={pickExample} />}
             {turns.map((t, i) => (
               <TurnView
                 key={t.id}
@@ -149,6 +171,11 @@ export default function AskPage() {
                 pending={pending?.turnId === t.id ? pending : null}
                 modelReady={embedder.status.kind === "ready"}
                 onOpen={setOpen}
+                precedents={
+                  !turns
+                    .slice(0, i)
+                    .some((p) => precedentSource(p.response)?.incident_id === precedentSource(t.response)?.incident_id)
+                }
               />
             ))}
             <div ref={end} />
@@ -236,7 +263,7 @@ export default function AskPage() {
                 <button
                   type="submit"
                   disabled={tooShort || busy}
-                  className="rounded bg-red px-5 py-2 font-display text-lg font-semibold uppercase tracking-wide text-white hover:bg-red-dark disabled:cursor-not-allowed disabled:bg-grey-300 disabled:text-grey-700"
+                  className="bg-red-grad rounded px-6 py-2 font-display text-lg font-semibold uppercase tracking-wider text-white shadow-sm hover:brightness-110 disabled:cursor-not-allowed disabled:bg-none disabled:bg-grey-300 disabled:text-grey-700 disabled:shadow-none disabled:hover:brightness-100"
                 >
                   {busy ? "Working" : "Ask"}
                 </button>
@@ -266,12 +293,14 @@ function TurnView({
   pending,
   modelReady,
   onOpen,
+  precedents,
 }: {
   turn: Turn;
   index: number;
   pending: Pending | null;
   modelReady: boolean;
   onOpen: (c: Citation) => void;
+  precedents: boolean;
 }) {
   const followUp = turn.response?.coverage.follow_up;
   return (
@@ -285,10 +314,11 @@ function TurnView({
           {turn.question}
         </h2>
       </div>
+      {turn.saved && turn.response && <SavedNote date={turn.saved} model={turn.response.model} />}
       {pending ? (
         <Loading started={pending.started} modelReady={modelReady} />
       ) : turn.response ? (
-        <Result data={turn.response} onOpen={onOpen} />
+        <Result data={turn.response} onOpen={onOpen} precedents={precedents} />
       ) : turn.error ? (
         <ErrorBox error={new ApiError(turn.error.code, turn.error.message, 0, null, null)} />
       ) : (
@@ -322,7 +352,7 @@ function ChatList({
       <button
         type="button"
         onClick={onNew}
-        className="w-full rounded bg-navy px-4 py-2 font-display text-lg font-semibold uppercase tracking-wide text-white hover:bg-navy-2"
+        className="bg-navy-grad w-full rounded px-4 py-2 font-display text-lg font-semibold uppercase tracking-wider text-white hover:brightness-125"
       >
         New chat
       </button>
@@ -373,7 +403,7 @@ function ChatList({
                   onDeleteAll();
                   setConfirmAll(false);
                 }}
-                className="rounded bg-red px-2 py-0.5 font-semibold text-white hover:bg-red-dark"
+                className="bg-red-grad rounded px-2 py-0.5 font-semibold text-white hover:brightness-110"
               >
                 Delete all
               </button>
@@ -395,23 +425,59 @@ function ChatList({
   );
 }
 
-function Idle({ onPick }: { onPick: (q: string) => void }) {
+function SavedNote({ date, model }: { date: string; model: { provider: string; model: string } | null }) {
+  const when = new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { dateStyle: "medium" });
+  return (
+    <p className="rounded border border-grey-300 bg-white px-3 py-2 text-sm text-grey-700">
+      <span className="font-semibold text-navy">Saved example answer</span>, generated on {when}
+      {model ? ` with ${model.provider} ${model.model}` : ""}. Its citations were checked by the server
+      when it was made. Connect a model above to ask your own questions; follow-ups here are asked live.
+    </p>
+  );
+}
+
+function ServerBanner({ state }: { state: ServerState }) {
+  if (state !== "waking" && state !== "down") return null;
+  return (
+    <div role="status" aria-live="polite" className="border-b border-grey-300 bg-white">
+      <p className="mx-auto max-w-6xl px-5 py-2 text-sm text-grey-700">
+        {state === "waking"
+          ? "Starting the server. The free hosting pauses it when nobody is using it, so this can take up to a minute. The saved examples below work right away."
+          : "The server is not responding. The saved examples below still work; try your own question again in a minute."}
+      </p>
+      {state === "waking" && <div className="pulse-bar h-0.5 bg-red" aria-hidden="true" />}
+    </div>
+  );
+}
+
+function Idle({ live, onPick }: { live: boolean; onPick: (ex: SavedExample) => void }) {
   return (
     <div>
       <h2 className="font-display text-lg font-semibold uppercase tracking-wide text-grey-700">Try</h2>
-      <ul className="mt-2 grid gap-1">
-        {EXAMPLES.map((q) => (
-          <li key={q}>
+      <ul className="mt-2 grid gap-px overflow-hidden rounded border border-grey-300 bg-grey-300">
+        {SAVED_EXAMPLES.map((ex) => (
+          <li key={ex.question}>
             <button
               type="button"
-              onClick={() => onPick(q)}
-              className="text-left text-navy underline decoration-grey-300 underline-offset-4 hover:decoration-red"
+              onClick={() => onPick(ex)}
+              className="group flex w-full items-center justify-between gap-4 bg-white px-4 py-3 text-left text-navy transition-colors hover:bg-gradient-to-r hover:from-white hover:to-grey-100"
             >
-              {q}
+              <span>{ex.question}</span>
+              <span
+                aria-hidden="true"
+                className="font-display text-lg text-grey-500 transition-transform group-hover:translate-x-0.5 group-hover:text-red motion-reduce:transition-none"
+              >
+                →
+              </span>
             </button>
           </li>
         ))}
       </ul>
+      <p className="mt-2 text-xs text-grey-700">
+        {live
+          ? "These are asked live with your connected model."
+          : "Without a connected model these open a saved answer, so you can see what a full answer looks like."}
+      </p>
       <p className="mt-5 text-sm text-grey-700">
         Answers use the 2025 F1 Sporting Regulations, Appendix L Chapter IV and 2025 stewards&apos; decisions.
         Every statement must cite a source that the server has checked; if it cannot, you get the sources

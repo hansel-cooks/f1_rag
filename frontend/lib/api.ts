@@ -163,6 +163,50 @@ export async function ask(params: AskParams, signal?: AbortSignal): Promise<AskR
   });
 }
 
+export interface SimilarIncident {
+  id: number;
+  season: number;
+  event_name: string;
+  session: string | null;
+  category: string;
+  fact_summary: string;
+  drivers: string[];
+  outcome: string | null;
+  is_synthetic: boolean;
+  source: { url: string; title: string; document_no: string | null };
+  score: number;
+  fact_similarity: number;
+  same_category: boolean;
+  same_event: boolean;
+  shared_articles: string[];
+  penalties: string[];
+}
+
+export interface SimilarIncidents {
+  incident_id: number;
+  method: string;
+  items: SimilarIncident[];
+}
+
+/** Precedents: incidents whose facts are most like this one's, with their outcomes. */
+export function getSimilar(incidentId: number, k = 5, signal?: AbortSignal): Promise<SimilarIncidents> {
+  return request<SimilarIncidents>(`/api/v1/incidents/${incidentId}/similar?k=${k}`, { signal });
+}
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  collision: "Collision",
+  forcing_off_track: "Forcing off track",
+  leaving_track_advantage: "Left track, advantage",
+  unsafe_rejoin: "Unsafe rejoin",
+  impeding: "Impeding",
+};
+
+export const OUTCOME_LABEL: Record<string, string> = {
+  penalty: "Penalty",
+  no_further_action: "No further action",
+  warning: "Warning",
+};
+
 export const KIND_LABEL: Record<string, string> = {
   article: "Regulation",
   decision_fact: "Decision: facts",

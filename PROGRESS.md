@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-06 (deployed; Sprint 3: S3.1 and S3.2 live, S3.3 follow-ups + chat UI done locally)_
+_Last updated: 2026-12-06 (deployed through S3.3; S3.4 saved examples, precedents, new UI done locally)_
 
 ## Current focus: public deployment (owner request, 2026-12-06)
 Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
@@ -191,7 +191,9 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
     speed, F1SR 56.5 at rank 8): near-tie among Article 56 sub-articles, as a05 before.
   - Tests: test_query_understanding.py (8) + gate test in test_ask.py. 232 pass. Browser
     pane (local API in production mode): both questions above checked. Deployed (fe61881).
-- [x] S3.3 Follow-up questions + chat UI (2026-12-06, local, not deployed).
+- [x] S3.3 Follow-up questions + chat UI (2026-12-06, deployed f4879c3; CI green incl. Playwright).
+  - Live check (no key): Tsunoda Qatar -> "Which rule did he break?" was read as a follow-up
+    and kept Qatar Grand Prix 2025 + Yuki Tsunoda.
   - The browser keeps chats in localStorage (`frontend/lib/chats.ts`, 30 chats x 30 turns,
     oldest dropped when storage is full); the server stores no conversations. Each /ask sends
     `history` (the chat's last <=4 questions, never answers; each <=1000 chars, 422 above) and
@@ -219,6 +221,28 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
   - Tests: 248 backend (test_followup.py 15) + 16 browser. Browser pane: Tsunoda Qatar ->
     "Which rule did he break?" kept Qatar + Tsunoda -> "What does that rule say?" returned
     the linked article; chats persisted across reload.
+
+- [x] S3.4 Interview-readiness pass (2026-12-06, local, not deployed). Owner order: first
+  impression, README, precedents, UI (answer-quality eval skipped by the owner).
+  - Saved example answers: `scripts/make_example_answers.py` runs the 3 example
+    conversations through the real /ask (local DB, bge-small, hybrid, server free-tier keys;
+    Gemini timed out, Groq gpt-oss-20b answered; waits out local per-minute caps) and saves
+    only mode=answer responses with no synthetic citations to `frontend/lib/examples.json`.
+    The Tsunoda example includes the follow-up "Which rule did he break?". Without a model the
+    examples open instantly, labelled "Saved example answer, generated on ... with ...";
+    with a model they are asked live.
+  - Cold start: `lib/useServerStatus.ts` pings /health on load; after 2.5 s a banner says the
+    server is starting (up to a minute), or that it is not responding after 6 tries.
+  - Precedents: `GET /incidents/{id}/similar` (decision 12 in CLAUDE.md). Real data: Tsunoda
+    Qatar sprint -> Antonelli same sprint (94%), Gasly Abu Dhabi, Hamilton Singapore, Doohan
+    Bahrain (all 5 s), Hamilton Mexico (10 s). Page: "Comparable decisions" table under the
+    first answer citing a decision. `vectors(ids)` added to Memory/Qdrant/SQL stores.
+  - UI: Chakra Petch + Saira (owner choice), red/navy gradients (header, buttons, table
+    heads, card rule), taller header with a one-line pitch, example questions as rows.
+  - README: problem, Mermaid architecture, results table, trade-offs, screenshot
+    (`frontend/scripts/readme-screenshot.mjs` captures `docs/img/screenshot.png`).
+  - Tests: test_precedents.py (5); browser tests 24 (saved examples, live examples with a
+    model, waking banner, precedents once per chat); production build + CSP checked.
 
 ## Sprint 2 (complete, local)
 **Sprint 2, Vertical slice: complete (local only).** Sprint 1 passed its exit gate (details below).

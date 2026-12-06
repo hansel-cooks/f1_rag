@@ -93,6 +93,26 @@ type Api = { asks: AskBody[]; failNext: () => void };
 async function mockApi(page: Page): Promise<Api> {
   const asks: AskBody[] = [];
   let fail = false;
+  await page.route("**/api/v1/health", (route) => route.fulfill({ json: { status: "ok" } }));
+  await page.route("**/api/v1/incidents/*/similar*", (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/").at(-2));
+    route.fulfill({
+      json: {
+        incident_id: id,
+        method: "test",
+        items: [
+          {
+            id: 9001, season: 2025, event_name: "Test Grand Prix", session: "Race",
+            category: "leaving_track_advantage", fact_summary: "Test facts: left the track several times.",
+            drivers: ["Test Driver"], outcome: "penalty", is_synthetic: false,
+            source: { url: "https://example.invalid/d.pdf", title: "Test", document_no: "1" },
+            score: 0.95, fact_similarity: 0.9, same_category: true, same_event: false,
+            shared_articles: ["ISC:AppL.IV.2(c)"], penalties: ["5 second time penalty."],
+          },
+        ],
+      },
+    });
+  });
   await page.route("**/api/v1/llm/providers", (route) =>
     route.fulfill({
       json: {

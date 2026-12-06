@@ -117,7 +117,7 @@ export function ModelPanel({ llm }: { llm: Llm }) {
         <button
           type="submit"
           disabled={checking || key.trim().length < 8}
-          className="rounded bg-navy px-4 py-1.5 text-sm font-semibold text-white hover:bg-navy-2 disabled:cursor-not-allowed disabled:bg-grey-300 disabled:text-grey-700"
+          className="bg-navy-grad rounded px-4 py-1.5 text-sm font-semibold text-white hover:brightness-125 disabled:cursor-not-allowed disabled:bg-none disabled:bg-grey-300 disabled:text-grey-700 disabled:hover:brightness-100"
         >
           {checking ? "Checking key" : "Connect"}
         </button>

@@ -5,6 +5,7 @@
 // backend did not return.
 import { useEffect, useRef, useState } from "react";
 import { ApiError, KIND_LABEL, type AskResponse, type Citation } from "@/lib/api";
+import { Precedents } from "./Precedents";
 
 export function Loading({ started, modelReady }: { started: number; modelReady: boolean }) {
   const [now, setNow] = useState(Date.now());
@@ -55,9 +56,20 @@ export function ErrorBox({ error }: { error: ApiError }) {
   );
 }
 
-export function Result({ data, onOpen }: { data: AskResponse; onOpen: (c: Citation) => void }) {
+export function Result({
+  data,
+  onOpen,
+  precedents = true,
+}: {
+  data: AskResponse;
+  onOpen: (c: Citation) => void;
+  /** Show comparable decisions (off when an earlier turn already showed them for this decision). */
+  precedents?: boolean;
+}) {
   const byId = new Map(data.citations.map((c) => [c.id, c]));
   const claims = data.mode === "answer" ? (data.answer?.claims ?? []) : [];
+  // precedents for the first decision among the sources (cited or, without an answer, retrieved)
+  const decision = precedentSource(data);
   return (
     <div className="fade-in grid gap-6">
       {data.mode === "evidence_only" && (
@@ -78,7 +90,7 @@ export function Result({ data, onOpen }: { data: AskResponse; onOpen: (c: Citati
           <h2 className="font-display text-xl font-semibold uppercase tracking-wide">Answer</h2>
           <ol className="mt-2 grid gap-3">
             {claims.map((cl, i) => (
-              <li key={i} className="rounded border border-grey-100 bg-white px-4 py-3 shadow-sm">
+              <li key={i} className="card-rule overflow-hidden rounded border border-grey-100 px-4 py-3 shadow-sm">
                 <p>{cl.text}</p>
                 <p className="mt-2 flex flex-wrap gap-2">
                   {cl.citations.map((id) => {
@@ -129,7 +141,7 @@ export function Result({ data, onOpen }: { data: AskResponse; onOpen: (c: Citati
           </h2>
           <div className="mt-2 overflow-x-auto rounded border border-grey-300 bg-white">
             <table className="w-full text-sm">
-              <thead className="bg-navy text-left text-white">
+              <thead className="bg-navy-grad text-left text-white">
                 <tr>
                   <th scope="col" className="px-3 py-2 font-semibold">Ref</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Type</th>
@@ -165,6 +177,10 @@ export function Result({ data, onOpen }: { data: AskResponse; onOpen: (c: Citati
         </section>
       )}
 
+      {precedents && decision?.incident_id != null && (
+        <Precedents incidentId={decision.incident_id} label={decisionLabel(decision)} />
+      )}
+
       <footer className="border-t border-grey-300 pt-3 text-xs text-grey-700">
         <p>{data.notice}</p>
         <p className="mt-1 font-mono text-grey-500">
@@ -197,6 +213,16 @@ function SyntheticTag() {
   );
 }
 
+/** The decision whose comparable decisions an answer shows: its first real decision source. */
+export function precedentSource(data: AskResponse | undefined): Citation | undefined {
+  return data?.citations.find((c) => c.incident_id !== null && !c.is_synthetic);
+}
+
+/** "Qatar Grand Prix, Sprint, car 22 Yuki Tsunoda" from a decision source line. */
+function decisionLabel(c: Citation): string {
+  return c.source.replace(/^Stewards' decision,\s*/, "").replace(/\s*\([^)]*\)\s*$/, "");
+}
+
 function shortSource(c: Citation): string {
   if (c.article_path) return c.article_path.replace(":", " ");
   if (c.event_name) return c.event_name;
@@ -226,7 +252,7 @@ export function CitationDrawer({ citation, onClose }: { citation: Citation | nul
     >
       {c && (
         <div className="flex h-full flex-col">
-          <div className="flex items-start justify-between gap-3 bg-navy px-5 py-4 text-white">
+          <div className="bg-header flex items-start justify-between gap-3 px-5 py-4 text-white">
             <div>
               <p className="font-mono text-xs text-grey-300">
                 {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
@@ -244,7 +270,7 @@ export function CitationDrawer({ citation, onClose }: { citation: Citation | nul
               Close
             </button>
           </div>
-          <div className="h-1 bg-red" aria-hidden="true" />
+          <div className="stripe-red h-1" aria-hidden="true" />
           <div className="grid flex-1 content-start gap-4 overflow-y-auto px-5 py-4">
             {c.is_synthetic && (
               <p className="rounded bg-navy px-3 py-2 text-sm font-semibold text-white">
@@ -285,7 +311,7 @@ export function CitationDrawer({ citation, onClose }: { citation: Citation | nul
                 href={safeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="justify-self-start rounded bg-red px-4 py-2 font-semibold text-white hover:bg-red-dark"
+                className="bg-red-grad justify-self-start rounded px-4 py-2 font-semibold text-white hover:brightness-110"
               >
                 Open the original PDF{c.page ? ` at page ${c.page}` : ""}
                 <span className="sr-only"> (opens in a new tab)</span>

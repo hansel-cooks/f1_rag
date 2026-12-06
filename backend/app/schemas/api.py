@@ -103,6 +103,23 @@ class IncidentSummary(BaseModel):
     source: SourceRef
 
 
+class SimilarIncident(IncidentSummary):
+    """A precedent: why it matched is given by its score components."""
+
+    score: float
+    fact_similarity: float
+    same_category: bool
+    same_event: bool  # same event as the incident asked about: a consistency check, not a past case
+    shared_articles: list[str]
+    penalties: list[str]  # penalty text as printed in the active decisions
+
+
+class SimilarIncidents(BaseModel):
+    incident_id: int
+    method: str
+    items: list[SimilarIncident]
+
+
 class IncidentPage(BaseModel):
     items: list[IncidentSummary]
     next_cursor: str | None

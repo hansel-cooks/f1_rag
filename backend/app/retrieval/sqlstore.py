@@ -127,6 +127,14 @@ class SqlVectorStore:
         self._matrix = m.astype(np.float32)
         self._stamp = stamp
 
+    def vectors(self, ids: list[int]) -> dict[int, list[float]]:
+        """Stored (unit-length) vectors of the given chunks; missing ids are left out."""
+        with self._lock:
+            self._refresh()
+            pos = {cid: i for i, cid in enumerate(self._ids)}
+            m = self._matrix
+        return {i: m[pos[i]].tolist() for i in ids if i in pos}
+
     def search(self, vector: list[float], limit: int, flt: SearchFilter) -> list[ScoredPoint]:
         with self._lock:
             self._refresh()

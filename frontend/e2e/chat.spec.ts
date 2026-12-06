@@ -128,3 +128,56 @@ test("the chat list keeps long titles inside the sidebar", async ({ page }) => {
   ]);
   expect(li!.x + li!.width).toBeLessThanOrEqual(aside!.x + aside!.width + 1);
 });
+
+test("without a model, an example opens its saved answer, labelled, with no API call", async ({ page, api }) => {
+  await page.getByRole("button", { name: "Why was Yuki Tsunoda penalised at the Qatar Grand Prix?" }).click();
+
+  await expect(page.getByRole("heading", { level: 2, name: "Which rule did he break?" })).toBeVisible();
+  await expect(page.getByText("Saved example answer")).toHaveCount(2);
+  await expect(page.getByText("Question 2 · follow-up")).toBeVisible();
+  expect(api.asks).toHaveLength(0);
+
+  // a follow-up in that chat is asked live, with the saved questions as history
+  await ask(page, "What does that rule say?");
+  expect(api.asks).toHaveLength(1);
+  expect(api.asks[0].history).toEqual([
+    "Why was Yuki Tsunoda penalised at the Qatar Grand Prix?",
+    "Which rule did he break?",
+  ]);
+  await expect(page.getByText("Saved example answer")).toHaveCount(2);
+});
+
+test("with a connected model, an example is asked live", async ({ page, api }) => {
+  await page.getByLabel("Your API key").fill(TEST_KEY);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByText("Connected:")).toBeVisible();
+  await page.getByRole("button", { name: /^Under the 2025 rules/ }).click();
+  await expect(page.getByText(/^Test answer for: Under the 2025 rules/)).toBeVisible();
+  expect(api.asks).toHaveLength(1);
+  await expect(page.getByText("Saved example answer")).toHaveCount(0);
+});
+
+test("a slow server shows the waking message until it answers", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/v1/health", async (route) => {
+    await gate;
+    await route.fulfill({ json: { status: "ok" } });
+  });
+  await page.reload();
+  const banner = page.getByText(/^Starting the server/);
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  release();
+  await expect(banner).toHaveCount(0);
+});
+
+test("a cited decision shows comparable decisions once per chat", async ({ page }) => {
+  await page.getByRole("button", { name: "Why was Yuki Tsunoda penalised at the Qatar Grand Prix?" }).click();
+  // both saved turns cite the same decision: the table appears under the first only
+  const section = page.getByRole("region", { name: "Comparable decisions" });
+  await expect(section).toHaveCount(1);
+  await expect(section.getByText("Test facts: left the track several times.")).toBeVisible();
+  await expect(section.getByText("5 second time penalty.")).toBeVisible();
+  await expect(section.getByText("90%")).toBeVisible();
+  await expect(section.getByText(/same type · same article ISC AppL\.IV\.2\(c\)/)).toBeVisible();
+});

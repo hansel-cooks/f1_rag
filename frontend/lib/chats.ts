@@ -16,6 +16,8 @@ export type Turn = {
   askedAt: number;
   response?: AskResponse;
   error?: { code: string; message: string };
+  /** Set on saved example answers (see examples.ts): the date they were generated. */
+  saved?: string;
 };
 
 export type Chat = { id: string; title: string; created: number; updated: number; turns: Turn[] };
@@ -118,8 +120,14 @@ export function useChats() {
     [update],
   );
 
+  /** Add a whole chat (a saved example), replacing any chat with the same id. */
+  const addChat = useCallback(
+    (chat: Chat) => update((prev) => [chat, ...prev.filter((c) => c.id !== chat.id)]),
+    [update],
+  );
+
   const deleteChat = useCallback((chatId: string) => update((prev) => prev.filter((c) => c.id !== chatId)), [update]);
   const deleteAll = useCallback(() => update(() => []), [update]);
 
-  return { chats, loaded, addTurn, finishTurn, removeTurn, deleteChat, deleteAll };
+  return { chats, loaded, addChat, addTurn, finishTurn, removeTurn, deleteChat, deleteAll };
 }
