@@ -37,6 +37,12 @@ from app.llm.deps import get_llm
 from app.retrieval.chunking import CHUNKER_VERSION
 from app.retrieval.deps import get_vector_store
 from app.retrieval.embeddings import Embedder, HashEmbedder, NullEmbedder, get_embedder
+from app.retrieval.precedents import (
+    SAME_CATEGORY_BONUS,
+    SHARED_ARTICLE_BONUS,
+    active_decisions,
+    similar_incidents,
+)
 from app.retrieval.query_vector import QueryVectorError, check_query_vector
 from app.retrieval.vectorstore import VectorStore, VectorStoreError
 from app.schemas.api import (
@@ -69,6 +75,8 @@ from app.schemas.api import (
     ProvidersResponse,
     ProviderStatusOut,
     ProviderUsage,
+    SimilarIncident,
+    SimilarIncidents,
     SourceRef,
 )
 
@@ -215,6 +223,24 @@ def list_incidents(
     items = [IncidentSummary(**_summary(i)) for i in rows[:limit]]
     nxt = _encode_cursor(rows[limit - 1].id) if len(rows) > limit else None
     return IncidentPage(items=items, next_cursor=nxt, total=total)
+
+
+@router.get("/incidents/{incident_id}/similar", response_model=SimilarIncidents)
+def similar(incident_id: int, db: DB, store: Store,
+            k: Annotated[int, Query(ge=1, le=10)] = 5) -> SimilarIncidents:
+    """Precedents: incidents with the most similar facts, and how they were decided."""
+    found = similar_incidents(db, store, incident_id, k)
+    if found is None:
+        raise HTTPException(404, f"incident {incident_id} not found")
+    items = [SimilarIncident(
+        **_summary(p.incident), score=p.score, fact_similarity=p.fact_similarity,
+        same_category=p.same_category, same_event=p.same_event, shared_articles=p.shared_articles,
+        penalties=[pen.raw_text for d in active_decisions(p.incident) for pen in d.penalties
+                   if pen.raw_text])
+        for p in found]
+    method = (f"cosine similarity of the decisions' fact text, +{SAME_CATEGORY_BONUS} for the same "
+              f"category, +{SHARED_ARTICLE_BONUS} for a shared cited article")
+    return SimilarIncidents(incident_id=incident_id, method=method, items=items)
 
 
 @router.get("/incidents/{incident_id}", response_model=IncidentDetail)

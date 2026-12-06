@@ -14,8 +14,9 @@
   --color-grey-700: #44444e;
   --color-amber-bg: #fff6e0;
   --color-amber-ink: #6b4a00;
-  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
-  --font-body: "Source Sans 3", "Segoe UI", sans-serif;
+  --color-red-deep: #7a0300;
+  --font-display: "Chakra Petch", "Segoe UI", sans-serif;
+  --font-body: "Saira", "Segoe UI", sans-serif;
 }
 
 html {
@@ -24,8 +25,36 @@ html {
 
 body {
   font-family: var(--font-body);
-  background: var(--color-grey-50);
+  /* a light grey that settles into the page colour below the header */
+  background: linear-gradient(180deg, var(--color-grey-100) 0, var(--color-grey-50) 420px) no-repeat,
+    var(--color-grey-50);
   color: var(--color-navy);
+}
+
+/* Gradients: red and navy only (no purple/indigo, no glows). Text on them keeps AA contrast. */
+@utility bg-header {
+  background-color: var(--color-navy);
+  background-image:
+    repeating-linear-gradient(115deg, rgb(255 255 255 / 0.025) 0 2px, transparent 2px 14px),
+    linear-gradient(115deg, var(--color-navy) 0%, var(--color-navy-2) 55%, var(--color-red-deep) 130%);
+}
+@utility bg-red-grad {
+  background-color: var(--color-red);
+  background-image: linear-gradient(135deg, var(--color-red) 0%, var(--color-red-dark) 100%);
+}
+@utility bg-navy-grad {
+  background-color: var(--color-navy);
+  background-image: linear-gradient(135deg, var(--color-navy-2) 0%, var(--color-navy) 100%);
+}
+/* the red rule under dark bars: full red fading out to the right, like a speed line */
+@utility stripe-red {
+  background-image: linear-gradient(90deg, var(--color-red) 0%, var(--color-red) 45%, rgb(225 6 0 / 0.35) 80%, transparent 100%);
+}
+/* a thin red-to-navy rule at the top of cards */
+@utility card-rule {
+  background: linear-gradient(90deg, var(--color-red), var(--color-navy) 55%, transparent 90%) top / 100% 2px
+      no-repeat,
+    white;
 }
 
 :focus-visible {

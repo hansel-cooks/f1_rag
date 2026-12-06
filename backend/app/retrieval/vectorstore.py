@@ -55,6 +55,7 @@ class VectorStore(Protocol):
     def set_payload(self, id: int, payload: dict[str, object]) -> None: ...
     def count(self) -> int: ...
     def search(self, vector: list[float], limit: int, flt: SearchFilter) -> list[ScoredPoint]: ...
+    def vectors(self, ids: list[int]) -> dict[int, list[float]]: ...
 
 
 def collection_name(embedder_name: str) -> str:
@@ -153,6 +154,9 @@ class MemoryStore:
         scored.sort(key=lambda s: (-s.score, s.id))
         return scored[:limit]
 
+    def vectors(self, ids: list[int]) -> dict[int, list[float]]:
+        return {i: list(self.points[i].vector) for i in ids if i in self.points}
+
 
 _KEYWORD_FIELDS = ("kind", "family", "event_id", "driver_ids", "content_hash")
 _INTEGER_FIELDS = ("season", "issue_id")
@@ -246,3 +250,13 @@ class QdrantStore:
             return []
         return [ScoredPoint(int(p["id"]), float(p["score"]), p.get("payload") or {})
                 for p in res["result"]]  # type: ignore[attr-defined]
+
+    def vectors(self, ids: list[int]) -> dict[int, list[float]]:
+        if not ids:
+            return {}
+        res = self._req("POST", "/points", {"ids": ids, "with_vector": True, "with_payload": False},
+                        ok404=True)
+        if res is None:
+            return {}
+        return {int(p["id"]): [float(x) for x in p["vector"]]
+                for p in res["result"] if p.get("vector")}  # type: ignore[attr-defined]

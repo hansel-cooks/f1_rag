@@ -30,13 +30,13 @@ Not decided yet: a reranker.
 backend/app/{api,core,schemas,db,ingestion,llm,retrieval,ask}  # steward/ comes later
 backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces, 0006 chunk_vectors
 backend/tests/                                # offline; synthetic fixtures only
-frontend/app/{page,Answer,ModelPanel}.tsx, frontend/lib/{api,chats,acronyms,useEmbedder,useLlmConnection,embed.worker}.ts  # Next.js 16 UI
-frontend/lib/embedding.json  frontend/scripts/copy-ort.mjs (ONNX runtime -> public/ort/, ignored)
+frontend/app/{page,Answer,Precedents,ModelPanel}.tsx, frontend/lib/{api,chats,examples,acronyms,useEmbedder,useServerStatus,useLlmConnection,embed.worker}.ts  # Next.js 16 UI
+frontend/lib/embedding.json  frontend/lib/examples.json (saved example answers)  frontend/scripts/copy-ort.mjs (ONNX runtime -> public/ort/, ignored)  frontend/scripts/readme-screenshot.mjs
 frontend/e2e/ + playwright.config.ts (mocked API + embedder, installed Chrome, desktop + mobile)
 backend/Dockerfile (slim prod image)  render.yaml  backend/.env.production.example  .github/workflows/ci.yml
 data/manifests/ data/eval/ (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
-scripts/make_synthetic_fixtures.py
-docs/architecture.md  docs/source_registry.md
+scripts/make_synthetic_fixtures.py  scripts/make_example_answers.py (regenerates frontend/lib/examples.json)
+docs/architecture.md  docs/source_registry.md  docs/deployment.md  docs/img/screenshot.png (README)
 ```
 Do not create empty placeholder modules for later sprints.
 
@@ -136,6 +136,16 @@ Do not create empty placeholder modules for later sprints.
    and `render.yaml` (a test keeps them equal; secrets are `sync: false`, never committed).
    The image is slim (no torch), non-root, migrates at start. The page sends a CSP from
    next.config.ts; the ONNX runtime is served from our origin, never a CDN.
+12. Precedents (`retrieval/precedents.py`, `GET /incidents/{id}/similar?k=`): cosine of the
+   decisions' fact vectors (`decision_fact` chunks, outcomes never used for matching) +0.05
+   same category +0.05 shared cited article; every component returned, `same_event` flagged.
+   Active, non-rejected, parsed records only; real incidents never get synthetic matches.
+   Stores expose `vectors(ids)`. The page shows them under the first answer that cites a
+   decision. Saved example answers (`frontend/lib/examples.json`, from
+   `scripts/make_example_answers.py` via the real /ask with the server's free-tier keys and
+   public example questions only) are labelled as saved and open without an API call when
+   no model is connected; regenerate them when the corpus or prompt changes. The page pings
+   `/health` on load and shows a "starting the server" banner while Render wakes.
 
 ## Data sources and ingestion rules
 - FIA F1 documents: discover from HTML (championship → season option → event options →
@@ -157,8 +167,11 @@ Do not create empty placeholder modules for later sprints.
 
 ## Frontend design rules (Sprint 2+)
 F1-inspired original palette: red #E10600, navy #15151E, white, neutral greys (verify
-against formula1.com first). Barlow Condensed headings + Source Sans 3 body; no
-Inter/Roboto. No purple/indigo gradients, glowing orbs, glassmorphism, emoji icons, fat
+against formula1.com first). Chakra Petch headings + Saira body (owner choice 2026-12-06,
+self-hosted via @fontsource; was Barlow Condensed + Source Sans 3); no Inter/Roboto.
+Red/navy gradients are allowed (owner 2026-12-06): utilities `bg-header`, `bg-red-grad`,
+`bg-navy-grad`, `stripe-red`, `card-rule` in globals.css. No purple/indigo gradients,
+glowing orbs, glassmorphism, emoji icons, fat
 coloured left borders, or uniform 3/4-card grids. Plain copy, no invented stats. Subtle
 motion that respects reduced motion. Compact timing-board tables, neutral outcome labels,
 accessible contrast, keyboard navigation, loading/empty/error states. Never show synthetic

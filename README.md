@@ -1,13 +1,86 @@
 # RaceControl AI
 
-An independent Formula 1 regulatory intelligence application. It ingests public FIA
-stewards' decisions, keeps them linked to their original PDFs, and (in later phases)
-answers questions with verifiable citations.
+Ask questions about Formula 1 rules and stewards' decisions, and get answers where every
+sentence cites a source the server has checked.
+
+**Live:** https://f1-rag.vercel.app (the example questions open saved answers right away; to
+ask your own, connect a free Groq or Gemini key, which is never stored).
+
+![The page answering why Yuki Tsunoda was penalised in Qatar: a cited answer, the checked sources, and comparable decisions with their outcomes](docs/img/screenshot.png)
 
 > RaceControl AI is not an official FIA service, not a steward and not a substitute for the
 > original decision documents. It has no affiliation with the FIA or Formula 1.
 
-**Status:** Phase 1, Sprint 1 (foundation). See [PROGRESS.md](PROGRESS.md).
+## The problem
+
+F1 penalties are decided by stewards and published as PDFs on fia.com, next to regulations
+that change several times a season. Answering "why was he penalised, and which rule was it?"
+means finding the right decision, the article it cites, and the version of the rules
+published at the time. General chatbots answer confidently and cite nothing you can check.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Offline["Offline (CLI)"]
+    FIA["fia.com HTML + PDFs<br/>robots.txt, 10 s crawl delay"] --> Parse["Deterministic parser<br/>page/offset spans per field"]
+    Parse --> DB[("Postgres<br/>decisions, articles, versions")]
+    DB --> Chunk["Chunker + bge-small<br/>embeddings"] --> DB
+  end
+  subgraph Browser["Browser (Vercel)"]
+    Q["Question + earlier questions"] --> Emb["bge-small in a Web Worker<br/>(WebGPU / WASM)"]
+  end
+  Emb -->|"question vector"| Router
+  subgraph API["API (Render, FastAPI)"]
+    Router["Router: season, event, driver,<br/>misspellings, follow-ups"] --> Search["Hybrid search<br/>BM25 + dense, weighted RRF"]
+    Search --> LLM["User's LLM key<br/>JSON claims E1..En"]
+    LLM --> Check["Citation validation<br/>ids, coverage, numbers"]
+  end
+  DB --- Search
+  Check -->|"answer, or sources only"| Out["Answer with checked citations"]
+```
+
+1. **Ingestion** discovers documents from fia.com's HTML (never guessed URLs), respects the
+   site's crawl delay and stops on any bot challenge, and parses each decision into fields
+   that each point to a page and character offset in the PDF.
+2. **Retrieval** runs keyword (BM25) and vector search, merged by weighted rank fusion. The
+   question is first read for an event, driver and season (venues, nicknames, car numbers,
+   misspellings), and follow-ups inherit them from earlier questions.
+3. **Answering**: the language model must return claims that each cite evidence ids. The
+   server checks every citation (the id exists, each claim is cited, every number appears
+   in the cited text), retries once, and otherwise returns the sources without an answer.
+
+## Results
+
+| | |
+|---|---|
+| Corpus | 72 stewards' decisions from 23 events of 2025; 6 regulation issues, 2,006 articles and sub-articles; 1,954 search chunks |
+| Retrieval (54 labelled questions) | recall@5 **0.963**, recall@10 1.0, MRR@10 0.880 (hybrid) |
+| Reworded questions (misspellings, venues, abbreviations) | article recall@5 0.50 -> **0.75** with question understanding |
+| Follow-ups (14 labelled conversations) | recall@5 0.50 alone -> **1.0** with history |
+| Tests | 253 backend (offline, synthetic fixtures) + 24 browser tests, all in CI |
+| Hosting cost | $0: Vercel, Render free, Neon free; users bring their own LLM key |
+
+## Trade-offs worth knowing
+
+- **Deterministic parser, not an LLM, for ingestion.** The FIA decision layout is labelled
+  and stable, so a parser gives exact provenance and no invented fields; records it cannot
+  read go to a review queue instead of the database.
+- **Search model in the browser.** Running bge-small (34 MB, q8) in the visitor's browser
+  keeps the API small enough for a free host with no GPU or PyTorch. It costs a little
+  recall against BGE-M3 (recall@5 0.944 vs 0.981 dense), which hybrid search wins back
+  (0.963).
+- **Vectors in a plain Postgres table, exact cosine in numpy.** At about 2,000 chunks this is
+  faster to run and cheaper than a hosted vector database; Qdrant stays for local work.
+- **No answer rather than an unchecked one.** If citations fail validation twice, the user
+  gets the sources only. Warnings (unverified effective dates, unreviewed records) come from
+  metadata, never from the model.
+- **Bring your own key, no LiteLLM.** Small httpx adapters for five providers; keys live in
+  tab memory only and are never stored or logged. LiteLLM was left out after its 2026
+  supply-chain compromises.
+- **Tried and dropped:** plain RRF (k=60) lowered recall@5 to 0.907 and was replaced by a
+  tuned weighting; a reverse abbreviation expansion cost one labelled question its top-5
+  place and was removed.
 
 ## What works now
 
@@ -20,7 +93,7 @@ answers questions with verifiable citations.
   `/coverage`. OpenAPI docs are at `/docs`.
 - `POST /api/v1/ask`: answers from regulations and decisions with server-validated citations
   (falls back to sources only), and a Next.js page in `frontend/` with follow-up questions,
-  New chat and saved chats (kept in the browser only).
+  New chat, saved chats (kept in the browser only) and comparable past decisions.
 - Question embeddings computed in the browser (see "Search model" below), so the
   production API needs no PyTorch.
 
@@ -170,6 +243,25 @@ matched decisions are added to the evidence, so "which rule?" finds the article 
 labelled conversations (`data/eval/followups_2025.jsonl`), recall@5 is 0.50 for the question
 alone and 1.0 with its history (`eval --router --set ...`, `--ignore-history` to compare).
 
+### Comparable decisions (precedents)
+
+When an answer cites a stewards' decision, the page lists the five decisions whose facts are
+most similar, with how each was decided (`GET /api/v1/incidents/{id}/similar`,
+`app/retrieval/precedents.py`). Facts are embedded apart from outcomes, so matching never
+looks at the result: two "left the track multiple times" cases can be compared on their
+penalties. Ranking is the cosine similarity of the fact text, plus 0.05 for the same incident
+type and 0.05 for citing the same article; each component is shown ("94% · same type · same
+article ISC AppL.IV.2(c) · same event"). Only active records not rejected in review are used,
+and real incidents never match synthetic test records.
+
+### Saved examples and a sleeping server
+
+The free API host stops the server when idle, so the page wakes it on load and says so while
+it starts. The example questions open saved answers immediately when no model is connected:
+they were produced by the real `/ask` pipeline (`scripts/make_example_answers.py`), their
+citations were validated by the server, and the page labels them as saved, with the date and
+model. Follow-ups in such a chat are asked live.
+
 ## LLM providers
 
 Gemini (free tier) is the primary provider, with Groq as a fallback. Both use free keys:
@@ -219,7 +311,12 @@ npm run test:e2e        # starts or reuses npm run dev on :3000
 
 ## Limitations
 
-- Only stewards' decisions are ingested so far. Regulation texts arrive in Sprint 2, so rule
-  references are stored as raw text and marked `unresolved`.
+- 2025 only, and only the target incident types (collisions, forcing off, leaving the track,
+  unsafe rejoin, impeding).
+- Regulation effective dates are not published by the FIA, so the version in force at a
+  given time is a candidate, never confirmed (the answer says so).
+- Decision records are parsed automatically; most are not yet reviewed by a person.
+- Citation validation checks that cited text exists and contains the claim's numbers; it
+  cannot prove a claim is fully supported by its source.
 - Fine-grained facts (overlap, corner phase, contact) are not extracted yet.
 - Publication times are stored as printed ("CET"), with the raw string kept.
