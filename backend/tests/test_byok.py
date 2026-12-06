@@ -220,6 +220,41 @@ def test_list_models_filters_and_checks_the_key():
     assert e.value.code == "llm_key_rejected" and e.value.status == 400
 
 
+GOOGLE_BAD_KEY = {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                            "status": "INVALID_ARGUMENT", "details": [
+                                {"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                 "reason": "API_KEY_INVALID", "domain": "googleapis.com"}]}}
+
+
+def test_google_invalid_key_400_is_a_rejected_key():
+    # Measured 2026-12-06: Google answers an invalid key with HTTP 400, not 401.
+    with pytest.raises(ByokError) as e:
+        list_models("gemini", "AIza-user-key-0123", transport=httpx.MockTransport(
+            lambda r: httpx.Response(400, json=GOOGLE_BAD_KEY)))
+    assert e.value.code == "llm_key_rejected" and e.value.status == 400
+    assert "API key not valid" in str(e.value)
+    # other provider errors keep the provider's (scrubbed) reason instead of a bare status
+    with pytest.raises(ByokError) as e:
+        list_models("gemini", "AIza-user-key-0123", transport=httpx.MockTransport(
+            lambda r: httpx.Response(400, json={"error": {
+                "code": 400, "status": "FAILED_PRECONDITION",
+                "message": "User location is not supported for the API use."}})))
+    assert e.value.code == "llm_provider_error" and "location is not supported" in str(e.value)
+    with pytest.raises(ByokError) as e:
+        list_models("gemini", "AIza-user-key-0123", transport=httpx.MockTransport(
+            lambda r: httpx.Response(400, json={"error": {"message": "bad AIzaSyLEAKEDKEY0123456789abcdefghij"}})))
+    assert "AIzaSyLEAKED" not in str(e.value)
+
+
+def test_gemini_generate_maps_invalid_key_400_to_auth_error():
+    from app.llm.gemini import GeminiProvider
+
+    p = GeminiProvider("AIza-user-key-0123", "gemini-3.8-flash",
+                       transport=httpx.MockTransport(lambda r: httpx.Response(400, json=GOOGLE_BAD_KEY)))
+    with pytest.raises(AuthError):
+        p.generate(REQ)
+
+
 # -- API -------------------------------------------------------------------------------------
 
 @pytest.fixture

@@ -189,21 +189,50 @@ def _skip(model_id: str) -> bool:
     return any(s in m for s in _SKIP)
 
 
+# Error reasons that mean "this key is not usable", whatever the HTTP status. Google answers an
+# invalid key with 400 INVALID_ARGUMENT / API_KEY_INVALID, not 401.
+KEY_ERROR_REASONS = {"API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED",
+                     "invalid_api_key", "authentication_error"}
+
+
+def provider_error(resp: httpx.Response) -> tuple[str, str]:
+    """(reason, message) from a provider's JSON error body, best effort; both may be empty."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return "", ""
+    err = body.get("error") if isinstance(body, dict) else None
+    if isinstance(err, str):
+        return "", err
+    if not isinstance(err, dict):
+        return "", ""
+    reasons = [str(d.get("reason", "")) for d in err.get("details") or [] if isinstance(d, dict)]
+    reason = next((r for r in reasons if r), "") or str(err.get("code") if isinstance(
+        err.get("code"), str) else "") or str(err.get("type") or "")
+    return reason, str(err.get("message") or "")
+
+
+def _raise_for_status(r: httpx.Response, label: str) -> None:
+    """Map a provider error to a ByokError, keeping the provider's own (scrubbed) reason."""
+    reason, message = provider_error(r)
+    detail = scrub(message)[:200].rstrip(". ")
+    suffix = f": {detail}." if detail else "."
+    if r.status_code in (401, 403) or reason in KEY_ERROR_REASONS or (
+            r.status_code == 400 and "api key" in message.lower()):
+        raise ByokError(400, "llm_key_rejected", f"{label} rejected this API key{suffix}")
+    if r.status_code == 429:
+        raise ByokError(429, "llm_rate_limited", f"{label} is rate limiting this key; try again soon.")
+    raise ByokError(502, "llm_provider_error", f"{label} returned HTTP {r.status_code}{suffix}")
+
+
 def _get(client: httpx.Client, url: str, provider: str, **kw: Any) -> Any:
     try:
         r = client.get(url, **kw)
     except httpx.HTTPError as e:
         raise ByokError(502, "llm_provider_unreachable",
                         f"Could not reach {PROVIDERS[provider].label}: {type(e).__name__}.") from e
-    if r.status_code in (401, 403):
-        raise ByokError(400, "llm_key_rejected",
-                        f"{PROVIDERS[provider].label} rejected this API key.")
-    if r.status_code == 429:
-        raise ByokError(429, "llm_rate_limited",
-                        f"{PROVIDERS[provider].label} is rate limiting this key; try again soon.")
     if r.status_code >= 400:
-        raise ByokError(502, "llm_provider_error",
-                        f"{PROVIDERS[provider].label} returned HTTP {r.status_code}.")
+        _raise_for_status(r, PROVIDERS[provider].label)
     try:
         return r.json()
     except ValueError as e:
