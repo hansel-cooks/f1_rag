@@ -68,7 +68,25 @@ Phases (each needs tests + doc updates before it is ticked):
     load the model from huggingface.co with no CSP violations; a sources-only ask works.
   - CI: backend (ruff, mypy, pytest), image build + non-root check, frontend (npm ci
     --ignore-scripts, tsc, build); read-only token. Not yet run on GitHub (nothing pushed).
-- [ ] 4. Data and vectors to Neon (local backups first; counts verified).
+- [x] 4. Data and vectors to Neon (2026-12-06). Neon project in AWS ap-southeast-1
+  (Singapore), PG 18. URL only in the git-ignored .env (`NEON_DATABASE_URL`).
+  - Local backup first: `data/backups/racecontrol_local_20261206.dump` (pg_dump -Fc, 2.6 MB,
+    sha256 2527419d...8d9c), 20 tables.
+  - pg_restore (no owner/privileges, single transaction, stop on error), skipping the data
+    of llm_calls (16 local test calls) and ask_traces (19 local hashes).
+  - Verified: alembic 0006 (head) via the pooled URL with psycopg 3; all 18 content tables
+    match local in row count and an MD5 over every row (1954 chunks, 1954 vectors, 2897
+    spans, 2006 articles, 72 decisions...); health ok. Production page (next build, CSP) on
+    an API backed by Neon: the Tsunoda Qatar question returned its decision (sources only).
+    Retrieval: the 54 eval questions (bge-small vectors) give identical top-10 chunk ids and
+    scores (max difference 0) from Neon and local SqlVectorStore, so the local eval (recall@5
+    0.944, MRR 0.868) holds on Neon. The full `retrieval.cli eval` was stopped after 55 min:
+    it is round-trip bound from here (see latency below).
+  - Latency found: one /ask runs 105-242 SQL statements (lazy loading). From this machine
+    (~390 ms round trip) that is ~50 s; the API must run in Singapore next to Neon (render.yaml
+    region set). Fewer statements (eager loading) is a follow-up, not needed for launch.
+  - The owner pasted the connection string in chat: reset the Neon password after setup
+    and update .env and Render.
 - [ ] 5. Deploy from GitHub, end-to-end tests, deployment and rollback docs.
 
 Open owner decisions: FIA terms of use for public excerpts (not found on fia.com yet).

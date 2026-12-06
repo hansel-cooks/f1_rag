@@ -8,7 +8,7 @@ services:
     runtime: docker
     name: racecontrol-api
     plan: free
-    region: oregon            # pick the region closest to the Neon database (phase 4)
+    region: singapore         # same region as the Neon database (aws ap-southeast-1)
     dockerContext: ./backend
     dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /api/v1/health

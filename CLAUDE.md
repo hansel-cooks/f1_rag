@@ -168,6 +168,12 @@ docker compose up -d --build                              # Postgres + Qdrant + 
 - Docker Desktop is installed; `docker` is not on Git Bash's PATH. Use PowerShell or prepend
   `C:\Program Files\Docker\Docker\resources\bin` (builds need its credential helper).
 - The user's Docker Desktop login is theirs; nothing here needs it, so leave it alone.
+- Production database: Neon (Singapore, PG 18), URL in `.env` as `NEON_DATABASE_URL` only
+  (never print it, never put it in DATABASE_URL, launch.json or commits). Use it only for
+  explicit migration/verification commands; drop `-pooler` from the host for pg_dump/restore.
+  Run Postgres clients from the `rag-postgres-1` container (Git Bash: `MSYS_NO_PATHCONV=1`).
+  From this machine a round trip is ~390 ms, so anything against Neon is slow here.
+  Local backups go in `data/backups/` (git-ignored).
 - Embeddings: torch 2.15 CPU + sentence-transformers 6.3 in .venv; BGE-M3 cached in
   ~/.cache/huggingface. Use HF_HUB_OFFLINE=1 after the first download; if a download fails in
   Xet, set HF_HUB_DISABLE_XET=1. CPU only (the Intel Arc iGPU is not used).

@@ -4,8 +4,8 @@ Target, all on free plans: the page on **Vercel**, the API on **Render** (Docker
 data and vectors in **Neon** Postgres. Nothing paid is enabled. The server holds no LLM keys:
 users bring their own (`LLM_BYOK=required`), and questions are embedded in the browser.
 
-Status (2026-12-06): phases 1-3 done locally. Phase 4 (Neon) and phase 5 (Render, Vercel,
-end-to-end checks) need the owner's accounts and are not done. Nothing is deployed.
+Status (2026-12-06): phases 1-3 done locally; phase 4 done (data in Neon). Phase 5 (Render,
+Vercel, end-to-end checks) needs the owner's accounts. Nothing is deployed.
 
 ```
 browser ──(page, model runtime)──> Vercel   (Next.js static page, CSP, /ort/ runtime)
@@ -47,13 +47,29 @@ browser ──(page, model runtime)──> Vercel   (Next.js static page, CSP, /
 
 ## Data (Neon), phase 4
 
-Planned steps, not yet run:
-1. Back up the local Postgres database (`pg_dump`) before anything else.
-2. `alembic upgrade head` against Neon.
-3. Copy the tables, then build vectors with `VECTOR_STORE=sql` and the bge-small settings
-   (`retrieval.cli build`), or copy `chunk_vectors` from the local database.
-4. Verify row counts against local, `retrieval.cli status`, and the 54-question eval
-   (expected bge-small recall@5 0.944, MRR 0.868).
+Done 2026-12-06. Project in AWS ap-southeast-1 (Singapore), PostgreSQL 18, database `neondb`.
+The connection string is kept only in the git-ignored `.env` as `NEON_DATABASE_URL` (local
+work keeps using `DATABASE_URL`) and goes into Render as `DATABASE_URL`. Use the `-pooler`
+host for the app; use the direct host (without `-pooler`) for `pg_dump`/`pg_restore`.
+
+How it was copied (repeatable):
+1. Local backup: `pg_dump -Fc` of the local database to `data/backups/` (git-ignored), with
+   its SHA-256 noted in PROGRESS.md.
+2. `pg_restore --no-owner --no-privileges --single-transaction --exit-on-error` into the empty
+   Neon database, using a restore list that skips the *data* of `llm_calls` and `ask_traces`
+   (local test activity; the tables themselves are created). Run from the local Postgres
+   container so no Postgres client is needed on Windows.
+3. Checked: `alembic current` = 0006 (head); for each of the 20 tables the row count and an
+   MD5 over all rows match the local database (except the two skipped tables, empty on Neon);
+   health shows 1954 vectors / 1954 chunks; the 54 eval questions return identical top-10
+   hits and scores from Neon and local; the page answered from Neon.
+
+Latency: one `/ask` runs about 100-240 SQL statements (lazy loading). From a far-away machine
+(~390 ms per round trip) a sources-only answer takes ~50 s; the API must run in the same
+region as Neon (render.yaml: `singapore`), where a round trip is a few milliseconds.
+
+To refresh Neon after a local re-ingest, repeat steps 1-3 into an emptied database (or
+restore into a new Neon branch and switch the URL), then re-check counts.
 
 ## Rollback
 
