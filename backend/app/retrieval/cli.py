@@ -100,7 +100,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
     with get_sessionmaker()() as db:
         embedder = None if vectors else get_embedder()
         result = evaluate(db, DenseRetriever(db, embedder, store, lexical=args.mode == "hybrid"),
-                          items, vector_for, router=args.router)
+                          items, vector_for, router=args.router,
+                          history=not args.ignore_history)
     result = {"collection": store.collection, "mode": args.mode, "router": args.router,
               "query_vectors": args.vectors or "server embedder",
               "query_prefix": get_settings().embedding_query_prefix, **result}
@@ -131,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--mode", choices=["dense", "hybrid"], default=get_settings().retrieval_mode)
     ev.add_argument("--router", action="store_true",
                     help="apply the /ask question analysis (filters, search text) first")
+    ev.add_argument("--ignore-history", action="store_true",
+                    help="with --router: treat follow-up questions as if asked alone (baseline)")
     ev.set_defaults(func=cmd_eval)
     return p
 

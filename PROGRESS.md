@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-06 (deployed; Sprint 3: S3.1 live, S3.2 done locally)_
+_Last updated: 2026-12-06 (deployed; Sprint 3: S3.1 and S3.2 live, S3.3 follow-ups + chat UI done locally)_
 
 ## Current focus: public deployment (owner request, 2026-12-06)
 Sprint 3 and all feature work (fuzzy search, Fix list items, new sources) are paused.
@@ -162,6 +162,8 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
   models are listed first (schema-capable first) and the page never preselects a paid model;
   paid models are labelled "(paid)"; the warning shows the provider's (scrubbed) reason.
   233 tests pass. Not yet tried with a real OpenRouter key (owner).
+- [x] Real-key BYOK on the live site (owner, 2026-12-06): Groq returned a written answer with
+  validated citations. OpenRouter after the fix above: not yet re-tried.
 - [x] S3.2 Query understanding (2026-12-06). `app/ask/names.py`, `app/ask/terms.py`,
   `acronyms.json` (copy in frontend/lib, test keeps them equal), RapidFuzz 3.14.7 (pinned).
   - Events by name, venue or country (table `CIRCUITS`), accents ignored ("Sao Paulo").
@@ -188,7 +190,35 @@ Not LiteLLM (owner). Reddit needs an approved Reddit API app on the owner's acco
     1.0 either way, so filters add precision there, not recall). Remaining miss q03 (VSC
     speed, F1SR 56.5 at rank 8): near-tie among Article 56 sub-articles, as a05 before.
   - Tests: test_query_understanding.py (8) + gate test in test_ask.py. 232 pass. Browser
-    pane (local API in production mode): both questions above checked. Not deployed yet.
+    pane (local API in production mode): both questions above checked. Deployed (fe61881).
+- [x] S3.3 Follow-up questions + chat UI (2026-12-06, local, not deployed).
+  - The browser keeps chats in localStorage (`frontend/lib/chats.ts`, 30 chats x 30 turns,
+    oldest dropped when storage is full); the server stores no conversations. Each /ask sends
+    `history` (the chat's last <=4 questions, never answers; each <=1000 chars, 422 above) and
+    `context_embedding` = embed(previous question + "\n" + question), abbreviations expanded.
+  - `app/ask/followup.py` (deterministic): follow-up when the question opens with
+    and/what about/..., points back ("that incident", "the same rule"), uses he/she/they with
+    no antecedent, or is very short. Inherits event, driver and season along the chain unless
+    the question names its own; a pronoun keeps the previous driver. Search text adds the
+    previous question; the context vector replaces the question vector. Earlier questions go
+    into the prompt marked as context, not evidence; citation validation accepts numbers
+    from them. First warning: "Read as a follow-up ... kept X (start a new conversation ...)".
+  - Two-step retrieval: articles cited in matched decisions' outcome/reason text are added as
+    exact hits (`retriever.articles_cited_in`, `LINKED_ARTICLES=2`, match `linked_article`).
+  - Eval `data/eval/followups_2025.jsonl` (14 conversations, labels from the main set):
+    question alone r@5 0.50 / MRR 0.283 -> with history 1.0 / 0.86
+    (`eval --router [--ignore-history] --set ...`). Main set unchanged (0.833/0.963/1.0/0.880).
+  - Page: chat thread (Question N · follow-up), New chat (sidebar + composer), saved chats
+    with per-chat delete and "Delete all" with an inline confirm, Enter sends. The API key is
+    still tab memory only (a Playwright test checks it never reaches storage).
+  - Playwright (`@playwright/test` 1.65.1 pinned, installed Chrome via `channel: "chrome"`,
+    no browser download): `frontend/e2e/`, 8 tests x desktop + mobile, API and embedding
+    worker mocked. Runs in CI after `npm run build` (production CSP). Found and fixed a
+    sidebar overflow (long titles pushed the delete button out of view) and a squeezed API
+    key field on phones.
+  - Tests: 248 backend (test_followup.py 15) + 16 browser. Browser pane: Tsunoda Qatar ->
+    "Which rule did he break?" kept Qatar + Tsunoda -> "What does that rule say?" returned
+    the linked article; chats persisted across reload.
 
 ## Sprint 2 (complete, local)
 **Sprint 2, Vertical slice: complete (local only).** Sprint 1 passed its exit gate (details below).

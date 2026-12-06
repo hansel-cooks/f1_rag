@@ -20,7 +20,7 @@ from app.db.models import AskTrace
 from app.llm.base import AllProvidersUnavailableError, LLMRequest, LLMResponse, TokenUsage
 from app.retrieval.embeddings import HashEmbedder
 from app.retrieval.indexer import index_vectors, sync_chunks
-from app.retrieval.search import Hit
+from app.retrieval.search import Hit, query_article_paths
 from app.retrieval.vectorstore import MemoryStore
 from tests.test_retrieval import loaded  # noqa: F401 - pytest fixture
 
@@ -175,7 +175,11 @@ def test_named_driver_and_event_decisions_pass_the_floor(loaded):  # noqa: F811
     q = "Why was Alphha penalised at the Synthetic Test Grand Prix?"
     res = _service(loaded, gen, min_score=1.1).ask(AskInput(q, include_synthetic=True))
     assert res.scope.driver_name == "Test Driver Alpha" and res.evidence
-    assert all(e.hit.kind != "article" for e in res.evidence)
+    # no article passed on score; the ones present are those the decisions applied (step two)
+    arts = [e.hit for e in res.evidence if e.hit.kind == "article"]
+    assert arts and all(h.match == "linked_article" for h in arts)
+    applied = " ".join(e.hit.text for e in res.evidence if e.hit.kind.startswith("decision"))
+    assert {h.article_path for h in arts} <= set(query_article_paths(applied))
     # the event alone is not enough
     q = "What happened at the Synthetic Test Grand Prix?"
     assert _service(loaded, gen, min_score=1.1).ask(AskInput(q, include_synthetic=True)).evidence == []

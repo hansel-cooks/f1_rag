@@ -19,7 +19,8 @@ answers questions with verifiable citations.
 - A review CLI and a read-only API: `/api/v1/health`, `/incidents`, `/incidents/{id}`,
   `/coverage`. OpenAPI docs are at `/docs`.
 - `POST /api/v1/ask`: answers from regulations and decisions with server-validated citations
-  (falls back to sources only), and a Next.js page in `frontend/`.
+  (falls back to sources only), and a Next.js page in `frontend/` with follow-up questions,
+  New chat and saved chats (kept in the browser only).
 - Question embeddings computed in the browser (see "Search model" below), so the
   production API needs no PyTorch.
 
@@ -156,6 +157,19 @@ embedding and on the server for keyword search). On a set of 14 reworded questio
 (`data/eval/query_understanding_2025.jsonl`, `eval --router`), article recall@5 goes from
 0.50 to 0.75 and MRR from 0.41 to 0.78; the main set is unchanged (recall@5 0.963).
 
+### Follow-up questions and chats
+
+The page keeps a chat thread, a New chat button and a list of saved chats. Chats are stored
+in your browser only (localStorage); the server keeps no conversations. Each new question is
+sent with up to four earlier questions of its chat (never the answers) and a second search
+vector for "previous question + this one". The server decides deterministically whether the
+question is a follow-up (`app/ask/followup.py`: "and in Austria?", "which rule did he
+break?", "what does that rule say?") and then keeps the earlier event, driver and season
+unless the question names its own; the answer says what was kept. Articles cited in the
+matched decisions are added to the evidence, so "which rule?" finds the article itself. On 14
+labelled conversations (`data/eval/followups_2025.jsonl`), recall@5 is 0.50 for the question
+alone and 1.0 with its history (`eval --router --set ...`, `--ignore-history` to compare).
+
 ## LLM providers
 
 Gemini (free tier) is the primary provider, with Groq as a fallback. Both use free keys:
@@ -187,6 +201,14 @@ cd backend
 
 The tests are offline. They use generated synthetic PDFs (season 2099, invented names, each
 page stamped "SYNTHETIC FIXTURE - NOT AN FIA DOCUMENT") and synthetic HTML.
+
+Browser tests for the chat page (Playwright, desktop and phone sizes) mock the API and the
+embedding model, and drive your installed Google Chrome, so nothing is downloaded:
+
+```powershell
+cd frontend
+npm run test:e2e        # starts or reuses npm run dev on :3000
+```
 
 ## Documentation
 
