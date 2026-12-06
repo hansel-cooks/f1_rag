@@ -47,6 +47,9 @@ docker compose up -d --build
 
 The backend container runs migrations on start and serves on http://localhost:8000.
 With Postgres running, the CLI on the host uses it too (DATABASE_URL in `.env`).
+The image is the slim production image (no embedding model), so it expects question vectors
+from the page (`QUERY_EMBEDDING=client`). Hosting is described in
+[docs/deployment.md](docs/deployment.md).
 
 ## Ingestion
 
@@ -160,6 +163,7 @@ page stamped "SYNTHETIC FIXTURE - NOT AN FIA DOCUMENT") and synthetic HTML.
 
 - [docs/architecture.md](docs/architecture.md): modules, data flow, key decisions
 - [docs/source_registry.md](docs/source_registry.md): sources, access rules, provenance
+- [docs/deployment.md](docs/deployment.md): hosting on Vercel, Render and Neon; rollback
 - [CLAUDE.md](CLAUDE.md): working context for coding sessions
 
 ## Limitations

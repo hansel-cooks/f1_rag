@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.errors import ApiError
+from app.api.protect import ProtectMiddleware
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log, request_id_var
@@ -22,7 +23,7 @@ from app.retrieval.vectorstore import VectorStoreError
 
 logger = logging.getLogger("app.api")
 _CODES = {400: "invalid_input", 404: "not_found", 422: "schema_error", 429: "rate_limited",
-          503: "unavailable"}
+          500: "internal_error", 503: "unavailable"}
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -36,8 +37,13 @@ def create_app() -> FastAPI:
     app = FastAPI(title="RaceControl AI", version="0.1.0",
                   description="Independent F1 regulatory intelligence. Not an official FIA "
                               "service; always verify against the original documents.")
+    # Middleware order: the last added runs first. ProtectMiddleware sits inside CORS so
+    # that rate-limit and size errors still carry CORS headers the browser can read.
+    app.add_middleware(ProtectMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=get_settings().origins,
-                       allow_methods=["GET", "POST"], allow_headers=["*"])
+                       allow_methods=["GET", "POST"],
+                       allow_headers=["content-type", "x-request-id", "x-admin-token"],
+                       expose_headers=["x-request-id", "retry-after"], max_age=600)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -58,6 +64,12 @@ def create_app() -> FastAPI:
     async def api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse(status_code=exc.status, content={
             "code": exc.code, "message": exc.message, "trace_id": request_id_var.get()})
+
+    @app.exception_handler(Exception)
+    async def unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Never return internals (or anything a request carried) in an error body.
+        log(logger, logging.ERROR, "unhandled error", error_type=type(exc).__name__)
+        return _error(500, "Internal error. Quote the trace id if you report it.")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:

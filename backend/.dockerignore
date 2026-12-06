@@ -1,0 +1,13 @@
+# Keep secrets, data and dev tooling out of the build context.
+.env
+.env.*
+!.env.production.example
+**/__pycache__
+**/*.pyc
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.venv
+tests
+*.db
+*.sqlite*

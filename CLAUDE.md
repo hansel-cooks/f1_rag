@@ -27,9 +27,11 @@ fake provider, Next.js + TypeScript + Tailwind, and Playwright.
 ## Repository layout
 ```
 backend/app/{api,core,schemas,db,ingestion,llm,retrieval,ask}  # steward/ comes later
-backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces
+backend/alembic/versions/                     # 0001 initial, 0002 penalty recipient, 0003 llm_calls, 0004 chunk text, 0005 ask_traces, 0006 chunk_vectors
 backend/tests/                                # offline; synthetic fixtures only
-frontend/app/page.tsx, frontend/lib/{api.ts,useEmbedder.ts,embed.worker.ts,embedding.json}  # Next.js 16 UI
+frontend/app/{page,ModelPanel}.tsx, frontend/lib/{api,useEmbedder,useLlmConnection,embed.worker}.ts  # Next.js 16 UI
+frontend/lib/embedding.json  frontend/scripts/copy-ort.mjs (ONNX runtime -> public/ort/, ignored)
+backend/Dockerfile (slim prod image)  render.yaml  backend/.env.production.example  .github/workflows/ci.yml
 data/manifests/ data/eval/ (committed)  data/fixtures/  data/raw/ data/processed/ data/cache/ (ignored)
 scripts/make_synthetic_fixtures.py
 docs/architecture.md  docs/source_registry.md
@@ -96,14 +98,22 @@ Do not create empty placeholder modules for later sprints.
    collection stays for rollback. Eval: `retrieval.cli eval` on `data/eval/retrieval_2025.jsonl`.
    /ask takes 5 article + 4 decision hits; the dense score floor is model-specific
    (`DENSE_MIN_SCORE`: 0.64 for bge-small, default 0.5 for BGE-M3).
-   Production vectors go in pgvector on Neon (owner decision 2026-12-06, no Qdrant Cloud);
-   local Qdrant stays for development and rollback.
+   Production vectors live in Neon Postgres (owner decision 2026-12-06, no Qdrant Cloud):
+   `VECTOR_STORE=sql` -> `retrieval/sqlstore.py`, table `chunk_vectors`, exact cosine in
+   numpy, no pgvector extension. Local Qdrant stays for development and rollback.
 10. /ask (`app/ask/`): deterministic router -> evidence E1..En (fenced, untrusted) -> JSON
    claims -> server-side citation validation (ids exist, each claim cited, numbers present
    in cited text) -> one retry -> evidence_only. Never return a citation that was not
    validated. Warnings come from metadata, not the model. `ask_traces` stores a question
    hash, never the question. Gemini thinking defaults to `GEMINI_THINKING_LEVEL=low`
    (thought tokens count against the output cap).
+11. Public hosting (Vercel page + Render free API + Neon). `app/api/protect.py` is pure ASGI
+   middleware: per-IP and global rate limits, 64 KiB body cap, /ask concurrency cap,
+   security headers; client IP from X-Forwarded-For only via `TRUSTED_PROXY_HOPS`.
+   `/llm/usage` needs `ADMIN_TOKEN`. Production settings live in `.env.production.example`
+   and `render.yaml` (a test keeps them equal; secrets are `sync: false`, never committed).
+   The image is slim (no torch), non-root, migrates at start. The page sends a CSP from
+   next.config.ts; the ONNX runtime is served from our origin, never a CDN.
 
 ## Data sources and ingestion rules
 - FIA F1 documents: discover from HTML (championship → season option → event options →
@@ -147,10 +157,11 @@ logos or imply affiliation.
 ..\.venv\Scripts\python -m app.retrieval.cli eval [--vectors browser_vectors.json]   # recall@k / MRR
 ..\.venv\Scripts\uvicorn app.api.main:app --reload        # docs at /docs
 ..\.venv\Scripts\ruff check app tests ../scripts ; ..\.venv\Scripts\mypy app ; ..\.venv\Scripts\python -m pytest -q
-docker compose up -d --build                              # Postgres + Qdrant + backend on :8000 (image predates /ask)
+docker compose up -d --build                              # Postgres + Qdrant + slim backend on :8000 (no server embedder)
 # frontend/: npm run dev (NEXT_PUBLIC_API_BASE, default http://localhost:8000); npm run build; npx tsc --noEmit
 # .claude/launch.json: api-local (venv API on :8001 in production embedding mode: no server
 #   embedder, bge-small, QUERY_EMBEDDING=client) + web (:3000 -> :8001; ?cpu=1 forces WASM)
+#   + web-prod (next build + start on :3001, production CSP)
 ```
 
 ## Environment
